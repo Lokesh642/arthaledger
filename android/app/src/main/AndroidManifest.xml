@@ -30,6 +30,13 @@
                 <data android:scheme="com.arthaledger.app" />
             </intent-filter>
 
+            <!-- Share SMS / Receipt text directly to Semmai (no SMS permissions required) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
         </activity>
 
         <provider
@@ -46,5 +53,4 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.READ_SMS" />
 </manifest>

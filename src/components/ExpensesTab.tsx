@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Bike,
+  ClipboardPaste,
   Fuel,
   Gauge,
   Mail,
@@ -12,6 +13,7 @@ import {
   ShoppingBag,
   Sliders,
   Trash2,
+  Upload,
   Utensils,
   Wrench,
 } from 'lucide-react';
@@ -19,10 +21,8 @@ import { computeOtherExpensesSummary, formatINR, formatMonthLabel } from '../../
 import { connectGoogleDrive } from '../services/googleDriveSync';
 import { syncGmailInboxReceipts, type GmailSyncProgress } from '../services/gmailReceiptSync';
 import {
-  isNativeAndroidSmsSupported,
-  parseAndDedupPastedSmsText,
-  syncAndroidSmsReceipts,
-  syncCombinedGmailAndSmsReceipts,
+  isAndroidNativeApp,
+  parseAndDedupSmsContent,
 } from '../services/smsReceiptSync';
 import type {
   CollectionName,
@@ -92,7 +92,7 @@ export const ExpensesTab: React.FC<Props> = ({
   const [gmailError, setGmailError] = useState<string | null>(null);
   const [showSmsPaste, setShowSmsPaste] = useState(false);
   const [smsPasteDraft, setSmsPasteDraft] = useState('');
-  const androidSmsSupported = isNativeAndroidSmsSupported();
+  const isAndroidApk = isAndroidNativeApp();
 
   const [budgetDraft, setBudgetDraft] = useState({
     quickCommerce: String(ledger.profile.categoryBudgets?.quickCommerce || 4500),
@@ -214,68 +214,8 @@ export const ExpensesTab: React.FC<Props> = ({
     }
   };
 
-  const handleSmsSync = async (mode: 'full' | 'recent') => {
-    try {
-      setGmailBusy(true);
-      setGmailError(null);
-      setGmailStatus(null);
-      const res = await syncAndroidSmsReceipts(ledger, { mode });
-      await onGmailImport({
-        uniqueQuickCommerce: res.uniqueQuickCommerce,
-        uniqueOtherExpenses: res.uniqueOtherExpenses,
-        skippedDuplicates: res.skippedDuplicates,
-        scannedEmails: 0,
-        totalMatched: ledger.meta?.gmailScannedCount || 0,
-        syncedAt: res.syncedAt,
-        source: 'sms',
-        smsTotalMatched: res.matchedSms,
-      });
-      const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
-      setGmailStatus(
-        `Mobile SMS: Scanned ${res.scannedSms} SMS messages (${res.matchedSms} matched): imported ${addedTotal} transactions and skipped ${res.skippedDuplicates} duplicates via Txn ID & amount matching.`
-      );
-    } catch (err) {
-      setGmailError(err instanceof Error ? err.message : 'Mobile SMS scan failed');
-    } finally {
-      setGmailBusy(false);
-    }
-  };
-
-  const handleCombinedSync = async (mode: 'full' | 'recent') => {
-    try {
-      setGmailBusy(true);
-      setGmailError(null);
-      setGmailStatus(null);
-      const res = await syncCombinedGmailAndSmsReceipts(ledger, {
-        mode,
-        onProgress: (p) => setGmailProgress(p),
-      });
-      await onGmailImport({
-        uniqueQuickCommerce: res.uniqueQuickCommerce,
-        uniqueOtherExpenses: res.uniqueOtherExpenses,
-        skippedDuplicates: res.skippedDuplicates,
-        scannedEmails: res.scannedEmails,
-        totalMatched: res.totalMatched,
-        syncedAt: res.syncedAt,
-        source: 'combined',
-        smsTotalMatched: res.matchedSms,
-      });
-      const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
-      setGmailStatus(
-        `Combined Sync: Checked ${res.scannedEmails} emails + ${res.scannedSms} mobile SMS messages. Imported ${addedTotal} unique transactions and skipped ${res.skippedDuplicates} duplicates.`
-      );
-    } catch (err) {
-      setGmailError(err instanceof Error ? err.message : 'Combined Gmail + SMS sync failed');
-    } finally {
-      setGmailBusy(false);
-      setGmailProgress(null);
-    }
-  };
-
-  const handlePasteSmsImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!smsPasteDraft.trim()) return;
-    const res = parseAndDedupPastedSmsText(smsPasteDraft, ledger);
+  const handleImportSmsRaw = async (rawContent: string, sourceLabel: string) => {
+    const res = parseAndDedupSmsContent(rawContent, ledger);
     await onGmailImport({
       uniqueQuickCommerce: res.uniqueQuickCommerce,
       uniqueOtherExpenses: res.uniqueOtherExpenses,
@@ -288,10 +228,48 @@ export const ExpensesTab: React.FC<Props> = ({
     });
     const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
     setGmailStatus(
-      `SMS Text Import: Parsed ${res.matchedSms} alerts from ${res.scannedSms} lines, imported ${addedTotal} unique transactions, and skipped ${res.skippedDuplicates} duplicates.`
+      `${sourceLabel}: Parsed ${res.matchedSms} alerts from ${res.scannedSms} messages, imported ${addedTotal} unique transactions, and skipped ${res.skippedDuplicates} duplicates via Txn ID & amount.`
     );
+  };
+
+  const handlePasteSmsImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!smsPasteDraft.trim()) return;
+    await handleImportSmsRaw(smsPasteDraft, 'SMS Text Import');
     setSmsPasteDraft('');
     setShowSmsPaste(false);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip?.trim()) {
+        setGmailError('Clipboard is empty. Copy a bank/UPI SMS first.');
+        return;
+      }
+      setGmailError(null);
+      setSmsPasteDraft((prev) => (prev.trim() ? `${prev}\n${clip.trim()}` : clip.trim()));
+      setShowSmsPaste(true);
+    } catch {
+      setGmailError('Could not read clipboard automatically — tap inside the SMS box and paste manually.');
+    }
+  };
+
+  const handleSmsFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setGmailBusy(true);
+      setGmailError(null);
+      const text = await file.text();
+      await handleImportSmsRaw(text, `SMS Backup (${file.name})`);
+      setShowSmsPaste(false);
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : 'Failed to parse SMS file');
+    } finally {
+      setGmailBusy(false);
+      e.target.value = '';
+    }
   };
 
   return (
@@ -302,7 +280,7 @@ export const ExpensesTab: React.FC<Props> = ({
           <div className="title-with-icon">
             <Mail size={18} className="icon-emerald" />
             <div>
-              <h3>Gmail &amp; Mobile SMS Transaction Auto-Sync</h3>
+              <h3>Gmail &amp; Mobile SMS Transaction Sync</h3>
               <p className="muted-sm">
                 Tracks Swiggy, Zomato, Zepto, Amazon, Flipkart, Myntra, Rapido, Ola &amp; UPI/Bank
                 debits while excluding credit card bills (e.g. Amazon Pay ICICI) and deduplicating
@@ -317,23 +295,13 @@ export const ExpensesTab: React.FC<Props> = ({
             </div>
           </div>
           <div className="add-btn-group">
-            {androidSmsSupported && (
-              <button
-                type="button"
-                className="btn-primary-sm"
-                disabled={gmailBusy}
-                onClick={() => handleCombinedSync('full')}
-              >
-                <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Sync Gmail + Mobile SMS
-              </button>
-            )}
             <button
               type="button"
-              className={androidSmsSupported ? 'btn-outline-sm' : 'btn-primary-sm'}
+              className="btn-primary-sm"
               disabled={gmailBusy}
               onClick={() => handleGmailSync('full')}
             >
-              <Mail size={13} /> Scan Full Gmail
+              <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Scan Full Gmail
             </button>
             {ledger.meta?.gmailLastSyncedAt && (
               <button
@@ -345,39 +313,58 @@ export const ExpensesTab: React.FC<Props> = ({
                 Sync New Emails
               </button>
             )}
-            {androidSmsSupported ? (
-              <button
-                type="button"
-                className="btn-outline-sm"
-                disabled={gmailBusy}
-                onClick={() => handleSmsSync(ledger.meta?.smsLastSyncedAt ? 'recent' : 'full')}
-              >
-                <MessageSquareText size={13} />{' '}
-                {ledger.meta?.smsLastSyncedAt ? 'Sync Mobile SMS' : 'Scan Full SMS Inbox'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn-outline-sm"
-                disabled={gmailBusy}
-                onClick={() => setShowSmsPaste((v) => !v)}
-              >
-                <MessageSquareText size={13} /> {showSmsPaste ? 'Hide SMS Paste' : 'Paste Mobile SMS'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn-outline-sm"
+              disabled={gmailBusy}
+              onClick={() => setShowSmsPaste((v) => !v)}
+            >
+              <MessageSquareText size={13} />{' '}
+              {showSmsPaste ? 'Hide SMS Import' : 'Import Mobile SMS'}
+            </button>
           </div>
         </div>
 
-        {showSmsPaste && !androidSmsSupported && (
+        {showSmsPaste && (
           <form onSubmit={handlePasteSmsImport} className="modal-form" style={{ marginTop: 10 }}>
+            <p className="muted-xs" style={{ marginBottom: 6 }}>
+              {isAndroidApk
+                ? 'On Android: long-press any bank/UPI SMS in Messages → Share → Semmai, paste from clipboard, or upload an SMS Backup (.xml / .txt) file. No invasive SMS permission required.'
+                : 'Paste bank/UPI SMS lines below or upload an exported Android SMS Backup (.xml / .txt). Duplicates vs Gmail are automatically skipped via Txn ID + amount.'}
+            </p>
             <textarea
               rows={3}
-              placeholder="Paste bank/UPI SMS messages (one per line or blank-line separated, optional YYYY-MM-DD date). Duplicates vs Gmail are automatically skipped via Txn ID + amount."
+              placeholder="Paste bank/UPI SMS messages (one per line or blank-line separated)..."
               value={smsPasteDraft}
               onChange={(e) => setSmsPasteDraft(e.target.value)}
             />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="submit" className="btn-primary-sm">
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-outline-sm"
+                  onClick={handlePasteFromClipboard}
+                >
+                  <ClipboardPaste size={13} /> Paste Clipboard
+                </button>
+                <label className="btn-outline-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                  <Upload size={13} /> Upload SMS XML / TXT
+                  <input
+                    type="file"
+                    accept=".xml,.txt,.csv"
+                    onChange={handleSmsFileUpload}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+              </div>
+              <button type="submit" className="btn-primary-sm" disabled={!smsPasteDraft.trim()}>
                 Import &amp; Deduplicate SMS
               </button>
             </div>

@@ -2207,6 +2207,81 @@ export function parseSmsTransactionMessage(sms) {
   });
 }
 
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/**
+ * Parse an Android SMS Backup XML (<sms address="..." date="..." body="..." />)
+ * or plain text / multi-line SMS export into structured transaction candidates.
+ * @param {string} rawContent
+ */
+export function parseSmsBackupXmlOrText(rawContent) {
+  const content = String(rawContent || '').trim();
+  if (!content) return { candidates: [], scannedCount: 0 };
+
+  const candidates = [];
+  if (/<sms\b/i.test(content)) {
+    const tagRegex = /<sms\b([^>]*?)\/?>/gi;
+    let match;
+    let count = 0;
+    while ((match = tagRegex.exec(content)) !== null) {
+      count += 1;
+      const attrs = match[1] || '';
+      const getAttr = (name) => {
+        const m = attrs.match(new RegExp(`\\b${name}=["']([^"']*)["']`, 'i'));
+        return m ? decodeXmlEntities(m[1]) : '';
+      };
+      const address = getAttr('address');
+      const body = getAttr('body');
+      const dateMs = Number(getAttr('date')) || 0;
+      const type = getAttr('type');
+      // In Android Telephony XML, type="1" is received inbox SMS (skip sent drafts if type="2")
+      if (type && type !== '1') continue;
+      if (!body) continue;
+
+      const parsed = parseSmsTransactionMessage({
+        id: `xml_${dateMs}_${address || count}`,
+        address,
+        body,
+        dateMs,
+      });
+      if (parsed) candidates.push(parsed);
+    }
+    return { candidates, scannedCount: count };
+  }
+
+  // Plain-text / pasted SMS lines or blank-line separated blocks
+  const blocks = content
+    .split(/\r?\n\s*\r?\n|\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  blocks.forEach((body, idx) => {
+    let hash = 0;
+    for (let i = 0; i < body.length; i += 1) {
+      hash = (hash * 31 + body.charCodeAt(i)) | 0;
+    }
+    const dateMatch = body.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+    const parsed = parseSmsTransactionMessage({
+      id: `paste_${Math.abs(hash)}_${idx}`,
+      address: 'SMS',
+      body,
+      dateIso: dateMatch ? dateMatch[1] : new Date().toISOString().slice(0, 10),
+    });
+    if (parsed) candidates.push(parsed);
+  });
+
+  return { candidates, scannedCount: blocks.length };
+}
+
 function dayDiffAbs(d1, d2) {
   const t1 = Date.parse(`${d1}T00:00:00Z`);
   const t2 = Date.parse(`${d2}T00:00:00Z`);

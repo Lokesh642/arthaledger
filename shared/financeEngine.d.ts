@@ -341,6 +341,11 @@ export function parseSmsTransactionMessage(sms: {
   dateIso?: string;
 }): ParsedImportCandidate | null;
 
+export function parseSmsBackupXmlOrText(rawContent: string): {
+  candidates: ParsedImportCandidate[];
+  scannedCount: number;
+};
+
 export function deduplicateImportedTransactions(
   candidates: ParsedImportCandidate[],
   existingLedger: any

@@ -38,6 +38,11 @@ import {
   trySilentSync,
 } from './services/googleDriveSync';
 import { getUndoSnapshotInfo } from './services/localLedgerStore';
+import {
+  consumePendingSharedSmsText,
+  listenForSharedSmsText,
+  parseAndDedupSmsContent,
+} from './services/smsReceiptSync';
 import { syncDueDateNotifications } from './services/notifications';
 import type {
   ActiveTab,
@@ -178,6 +183,50 @@ export function App() {
     if (!report || !ledger) return;
     syncDueDateNotifications(report.upcomingDues, ledger.profile.notificationsEnabled !== false);
   }, [report, ledger]);
+
+  // Capture Android "Share -> Semmai" text from Messages/SMS without READ_SMS permission
+  useEffect(() => {
+    if (!ledger) return;
+    const processSharedText = async (shared: string) => {
+      if (!shared.trim()) return;
+      const res = parseAndDedupSmsContent(shared, ledger);
+      const added = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
+      if (added > 0 || res.skippedDuplicates > 0) {
+        const savedRes = await api.bulkImportGmailResults({
+          uniqueQuickCommerce: res.uniqueQuickCommerce,
+          uniqueOtherExpenses: res.uniqueOtherExpenses,
+          syncedAt: res.syncedAt,
+          totalMatched: ledger.meta?.gmailScannedCount || 0,
+          source: 'sms',
+          smsTotalMatched: res.matchedSms,
+        });
+        setLedger(savedRes.ledger);
+        setReport(savedRes.report);
+        showToast(
+          added > 0
+            ? `Imported ${added} shared SMS transaction${added > 1 ? 's' : ''}`
+            : `Skipped ${res.skippedDuplicates} duplicate shared SMS`
+        );
+      } else {
+        showToast('Shared text did not contain a new bank/Swiggy/Zomato debit');
+      }
+    };
+
+    consumePendingSharedSmsText().then((pending) => {
+      if (pending) processSharedText(pending);
+    });
+
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    listenForSharedSmsText((text) => {
+      processSharedText(text);
+    }).then((h) => {
+      listenerHandle = h;
+    });
+
+    return () => {
+      listenerHandle?.remove();
+    };
+  }, [ledger, showToast]);
 
   const scheduleAutoSync = useCallback((nextLedger: Ledger) => {
     const auth = getDriveAuthState();

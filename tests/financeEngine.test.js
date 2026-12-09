@@ -20,6 +20,7 @@ import {
   mergeLedgers,
   parseGmailReceiptMessage,
   parseQuickCommerceText,
+  parseSmsBackupXmlOrText,
   parseSmsTransactionMessage,
   parseUniversalStatementText,
   toMonthlyPremium,
@@ -472,6 +473,21 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(keptZomato.transactionId, '998877665544');
     assert.equal(formatMonthLabel('2026-12'), '2026 Dec');
     assert.equal(formatMonthLabel(''), 'All Months');
+  });
+
+  it('parses Android SMS Backup XML files safely without READ_SMS permission', () => {
+    const xml = `
+      <smses count="2">
+        <sms address="VK-ICICIB" date="1796515200000" type="1" body="INR 510.00 spent on Amazon Pay ICICI Bank Credit Card XX1234 at ZOMATO. UPI Ref 556677889900." />
+        <sms address="ME" date="1796515300000" type="2" body="Sent msg ignored" />
+      </smses>
+    `;
+    const parsed = parseSmsBackupXmlOrText(xml);
+    assert.equal(parsed.scannedCount, 2);
+    assert.equal(parsed.candidates.length, 1);
+    assert.equal(parsed.candidates[0].payload.platform, 'Zomato');
+    assert.equal(parsed.candidates[0].payload.amount, 510);
+    assert.equal(parsed.candidates[0].transactionId, '556677889900');
   });
 });
 
