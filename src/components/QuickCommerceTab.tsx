@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ClipboardPaste, Moon, Pencil, Plus, ShoppingBag, Trash2, Utensils, Zap } from 'lucide-react';
-import { computeQuickCommerceSummary, formatINR } from '../../shared/financeEngine';
+import { computeQuickCommerceSummary, formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import { api } from '../api/client';
 import type {
   CollectionName,
@@ -297,7 +297,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
 
           <DonutBreakdown
             slices={platformSlices}
-            centerLabel={selectedMonth || 'All Months'}
+            centerLabel={formatMonthLabel(selectedMonth || undefined)}
             centerValue={formatINR(monthSummary.totalSpend)}
           />
 
@@ -402,7 +402,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
               <option value="">All Months</option>
               {availableMonths.map((m) => (
                 <option key={m} value={m}>
-                  {m}
+                  {formatMonthLabel(m)}
                 </option>
               ))}
             </select>

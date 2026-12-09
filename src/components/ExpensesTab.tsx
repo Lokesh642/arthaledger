@@ -15,7 +15,7 @@ import {
   Utensils,
   Wrench,
 } from 'lucide-react';
-import { computeOtherExpensesSummary, formatINR } from '../../shared/financeEngine';
+import { computeOtherExpensesSummary, formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import { connectGoogleDrive } from '../services/googleDriveSync';
 import { syncGmailInboxReceipts, type GmailSyncProgress } from '../services/gmailReceiptSync';
 import {
@@ -513,7 +513,9 @@ export const ExpensesTab: React.FC<Props> = ({
                 <Fuel size={17} className="icon-orange" />
               </div>
               <div className="kpi-value tabular">{formatINR(summary.byCategory['Fuel'] || 0)}</div>
-              <div className="kpi-sub">Petrol &amp; rides ({selectedMonth || 'All'})</div>
+              <div className="kpi-sub">
+                Petrol &amp; rides ({selectedMonth ? formatMonthLabel(selectedMonth) : 'All'})
+              </div>
             </div>
 
             <div className="kpi-card">
@@ -640,7 +642,7 @@ export const ExpensesTab: React.FC<Props> = ({
                 <div>
                   <h2>Expense Category Breakdown</h2>
                   <p className="muted-sm">
-                    {salaryPct.toFixed(1)}% of monthly income ({selectedMonth || 'All Months'})
+                    {salaryPct.toFixed(1)}% of monthly income ({formatMonthLabel(selectedMonth || undefined)})
                   </p>
                 </div>
                 {summary.latestServiceOdometerKm && (
@@ -651,7 +653,7 @@ export const ExpensesTab: React.FC<Props> = ({
               </div>
               <DonutBreakdown
                 slices={slices}
-                centerLabel={selectedMonth || 'All Months'}
+                centerLabel={formatMonthLabel(selectedMonth || undefined)}
                 centerValue={formatINR(summary.totalSpend)}
               />
             </section>
@@ -673,7 +675,7 @@ export const ExpensesTab: React.FC<Props> = ({
                   <option value="">All Months</option>
                   {availableMonths.map((m) => (
                     <option key={m} value={m}>
-                      {m}
+                      {formatMonthLabel(m)}
                     </option>
                   ))}
                 </select>

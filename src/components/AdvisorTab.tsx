@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Printer, Sliders, Sparkles } from 'lucide-react';
-import { formatINR } from '../../shared/financeEngine';
+import { formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import type { ActiveTab, FinancialReport } from '../types/finance';
 import { StabilityGauge } from './Charts';
 
@@ -100,7 +100,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             <h2>Financial Stability Report & Action Plan</h2>
             <p className="muted-sm">
               Generated live from your liabilities, deduplicated CC/EMIs, investments & Swiggy/Zepto
-              spending ({report.activeMonth})
+              spending ({formatMonthLabel(report.activeMonth)})
             </p>
           </div>
           <button className="btn-outline-sm no-print" onClick={() => window.print()}>

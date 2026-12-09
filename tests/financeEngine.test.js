@@ -16,6 +16,7 @@ import {
   computeRemainingMonths,
   computeUpcomingDueDates,
   deduplicateImportedTransactions,
+  formatMonthLabel,
   mergeLedgers,
   parseGmailReceiptMessage,
   parseQuickCommerceText,
@@ -469,6 +470,8 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     const keptZomato = deduped.uniqueQuickCommerce.find((x) => x.platform === 'Zomato');
     assert.equal(keptZomato.sourceMessageId, 'msg-zom-99');
     assert.equal(keptZomato.transactionId, '998877665544');
+    assert.equal(formatMonthLabel('2026-12'), '2026 Dec');
+    assert.equal(formatMonthLabel(''), 'All Months');
   });
 });
 

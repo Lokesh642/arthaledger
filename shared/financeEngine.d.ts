@@ -265,6 +265,7 @@ export function toMonthlyPremium(
   frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual'
 ): number;
 export function formatINR(amount: number): string;
+export function formatMonthLabel(ym?: string): string;
 export function computeDeduplication(productEmis: any[], creditCardBills: any[]): DeduplicationResult;
 export function computeCreditUtilization(creditCardBills: any[]): CreditUtilizationSummary;
 export function computeLoanPrepayment(

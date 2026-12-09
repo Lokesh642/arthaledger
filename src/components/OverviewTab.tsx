@@ -11,7 +11,7 @@ import {
   Utensils,
   Wallet,
 } from 'lucide-react';
-import { formatINR } from '../../shared/financeEngine';
+import { formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import type { ActiveTab, FinancialReport, Ledger } from '../types/finance';
 import { getAnimeRank } from './AnimeSystem';
 import { CashflowAllocationBar, DonutBreakdown, MonthlyTrendChart, StabilityGauge } from './Charts';
@@ -106,7 +106,7 @@ export const OverviewTab: React.FC<Props> = ({
               >
                 {availableMonths.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {formatMonthLabel(m)}
                   </option>
                 ))}
               </select>
@@ -168,7 +168,7 @@ export const OverviewTab: React.FC<Props> = ({
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Expenses ({report.activeMonth})</span>
+            <span>Expenses ({formatMonthLabel(report.activeMonth)})</span>
             <Utensils size={17} className="icon-orange" />
           </div>
           <div className="kpi-value tabular">{formatINR(cashflow.totalLivingAndFoodSpend)}</div>

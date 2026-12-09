@@ -132,6 +132,22 @@ export function formatINR(amount) {
   }).format(rounded);
 }
 
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Format YYYY-MM (e.g. '2026-12') into readable '2026 Dec'.
+ * @param {string|undefined} ym
+ * @returns {string}
+ */
+export function formatMonthLabel(ym) {
+  if (!ym) return 'All Months';
+  const match = String(ym).match(/^(\d{4})-(\d{2})$/);
+  if (!match) return String(ym);
+  const idx = Number(match[2]) - 1;
+  if (idx < 0 || idx > 11) return String(ym);
+  return `${match[1]} ${MONTH_SHORT_NAMES[idx]}`;
+}
+
 /**
  * Smart deduplication between Credit Card Bills and Product EMIs.
  * If a Product EMI is billed on a Credit Card and marked as includedInCardBill,
@@ -1331,7 +1347,7 @@ function generateSuggestions(ctx) {
         id: 'quick-commerce-trim',
         priority: qcPct > 8 ? 'high' : 'medium',
         category: 'Food & Quick-Commerce Habits',
-        title: `${ctx.userName}, trim Swiggy & Zepto spend (${formatINR(ctx.quickCommerce.totalSpend)} in ${ctx.activeMonth})`,
+        title: `${ctx.userName}, trim Swiggy & Zepto spend (${formatINR(ctx.quickCommerce.totalSpend)} in ${formatMonthLabel(ctx.activeMonth)})`,
         detail: `You placed ${ctx.quickCommerce.orderCount} orders averaging ${formatINR(ctx.quickCommerce.averageOrderValue)} (${qcPct.toFixed(1)}% of income; ${ctx.quickCommerce.impulseCount} snacks/late-night orders totaling ${formatINR(ctx.quickCommerce.impulseTotal)}). Cutting non-grocery delivery orders by 35% saves ${formatINR(cutTarget)}/mo — invested in a 12% SIP, that compounds to ~${formatINR(fv10Yr)} in 10 years.`,
         impactMonthly: cutTarget,
         actionLabel: 'Analyze Orders',
@@ -1343,7 +1359,7 @@ function generateSuggestions(ctx) {
         priority: 'info',
         category: 'Food & Quick-Commerce Habits',
         title: `Nice discipline, ${ctx.userName} — Swiggy & Zepto is contained (${qcPct.toFixed(1)}% of income)`,
-        detail: `${ctx.quickCommerce.orderCount} orders totaling ${formatINR(ctx.quickCommerce.totalSpend)} in ${ctx.activeMonth}. Batching Zepto grocery carts once a week can still save ~${formatINR(ctx.quickCommerce.feesTotal)}/mo in delivery & handling fees.`,
+        detail: `${ctx.quickCommerce.orderCount} orders totaling ${formatINR(ctx.quickCommerce.totalSpend)} in ${formatMonthLabel(ctx.activeMonth)}. Batching Zepto grocery carts once a week can still save ~${formatINR(ctx.quickCommerce.feesTotal)}/mo in delivery & handling fees.`,
         impactMonthly: Math.round(ctx.quickCommerce.feesTotal),
         actionLabel: 'View Breakdown',
         targetTab: 'expenses',
