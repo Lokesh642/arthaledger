@@ -1,6 +1,7 @@
 import {
   deduplicateImportedTransactions,
   parseGmailReceiptMessage,
+  type ParsedImportCandidate,
 } from '../../shared/financeEngine';
 import type { Ledger } from '../types/finance';
 import { connectGoogleDrive, ensureValidAccessToken } from './googleDriveSync';
@@ -22,7 +23,7 @@ export interface GmailSyncResult {
 }
 
 const GMAIL_INBOX_QUERY =
-  'in:inbox (from:(swiggy.in OR zomato.com OR zepto.co.in OR zeptonow.com OR amazon.in OR flipkart.com OR myntra.com OR olacabs.com OR rapido.bike) OR subject:(Swiggy OR Zomato OR Zepto OR Rapido OR Ola OR Amazon OR Flipkart OR Myntra OR UPI OR debited))';
+  '-in:trash -in:spam (from:(swiggy OR zomato OR zepto OR amazon OR flipkart OR myntra OR rapido OR ola OR hdfc OR icici OR sbi OR axis OR kotak OR phonepe OR googlepay OR paytm) OR subject:(Swiggy OR Zomato OR Zepto OR Rapido OR Ola OR Amazon OR Flipkart OR Myntra OR UPI OR debited OR "transaction alert" OR spent OR invoice OR receipt OR delivered OR ordered))';
 
 function decodeBase64Url(data: string): string {
   try {
@@ -74,8 +75,12 @@ function extractBodyText(payload?: GmailPayloadPart): string {
   };
 
   walk(payload);
-  if (plain.trim()) return plain.trim();
-  if (html.trim()) return stripHtml(html);
+  const cleanPlain = plain.trim();
+  const cleanHtml = html.trim() ? stripHtml(html) : '';
+  // Combine plain & stripped HTML so invoices whose totals live only in HTML tables are never dropped
+  if (cleanPlain && cleanHtml) return `${cleanPlain}\n${cleanHtml}`;
+  if (cleanPlain) return cleanPlain;
+  if (cleanHtml) return cleanHtml;
   if (payload.body?.data) return stripHtml(decodeBase64Url(payload.body.data));
   return '';
 }
@@ -93,16 +98,21 @@ async function gmailFetch(url: string, accessToken: string): Promise<Response> {
   return res;
 }
 
-export async function syncGmailInboxReceipts(
+export async function collectGmailReceiptCandidates(
   existingLedger: Ledger,
   options: {
     mode?: 'full' | 'recent';
     maxMessages?: number;
     onProgress?: (p: GmailSyncProgress) => void;
   } = {}
-): Promise<GmailSyncResult> {
+): Promise<{
+  candidates: ParsedImportCandidate[];
+  scannedEmails: number;
+  totalMatched: number;
+  alreadyKnownCount: number;
+}> {
   const mode = options.mode || 'full';
-  const maxMessages = options.maxMessages || 1500;
+  const maxMessages = options.maxMessages || 4000;
   let auth = await ensureValidAccessToken();
 
   let query = GMAIL_INBOX_QUERY;
@@ -163,14 +173,7 @@ export async function syncGmailInboxReceipts(
   }
 
   const toFetch = messageIds.filter((id) => !knownMsgIds.has(id));
-  const candidates: Array<{
-    target: 'quickCommerceOrders' | 'otherExpenses';
-    merchantKey: string;
-    sourceMessageId: string;
-    orderRef?: string;
-    isBankAlert: boolean;
-    payload: Record<string, unknown>;
-  }> = [];
+  const candidates: ParsedImportCandidate[] = [];
 
   // 2. Fetch & parse in parallel batches of 10
   const BATCH_SIZE = 10;
@@ -198,8 +201,8 @@ export async function syncGmailInboxReceipts(
           ? new Date(dateHeader)
           : new Date();
         const dateIso = !Number.isNaN(dateObj.getTime())
-          ? dateObj.toISOString().slice(0, 10)
-          : new Date().toISOString().slice(0, 10);
+          ? formatLocalIsoDate(dateObj)
+          : formatLocalIsoDate(new Date());
 
         const bodyText = extractBodyText(msgJson.payload) || String(msgJson.snippet || '');
         return parseGmailReceiptMessage({
@@ -224,19 +227,45 @@ export async function syncGmailInboxReceipts(
     });
   }
 
+  return {
+    candidates,
+    scannedEmails: toFetch.length,
+    totalMatched: messageIds.length,
+    alreadyKnownCount: messageIds.length - toFetch.length,
+  };
+}
+
+function formatLocalIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export async function syncGmailInboxReceipts(
+  existingLedger: Ledger,
+  options: {
+    mode?: 'full' | 'recent';
+    maxMessages?: number;
+    onProgress?: (p: GmailSyncProgress) => void;
+  } = {}
+): Promise<GmailSyncResult> {
+  const { candidates, scannedEmails, totalMatched, alreadyKnownCount } =
+    await collectGmailReceiptCandidates(existingLedger, options);
+
   options.onProgress?.({
     phase: 'parsing',
-    processed: toFetch.length,
-    total: toFetch.length,
+    processed: scannedEmails,
+    total: scannedEmails,
     importedSoFar: candidates.length,
   });
 
   const deduped = deduplicateImportedTransactions(candidates, existingLedger);
   return {
     ...deduped,
-    skippedDuplicates: deduped.skippedDuplicates + (messageIds.length - toFetch.length),
-    scannedEmails: toFetch.length,
-    totalMatched: messageIds.length,
+    skippedDuplicates: deduped.skippedDuplicates + alreadyKnownCount,
+    scannedEmails,
+    totalMatched,
     syncedAt: new Date().toISOString(),
   };
 }

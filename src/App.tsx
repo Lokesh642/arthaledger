@@ -245,12 +245,20 @@ export function App() {
     scannedEmails: number;
     totalMatched: number;
     syncedAt: string;
+    source?: 'gmail' | 'sms' | 'combined';
+    smsTotalMatched?: number;
   }) => {
     const res = await api.bulkImportGmailResults(payload);
     const totalAdded = payload.uniqueQuickCommerce.length + payload.uniqueOtherExpenses.length;
+    const label =
+      payload.source === 'sms'
+        ? 'Mobile SMS'
+        : payload.source === 'combined'
+        ? 'Gmail + Mobile SMS'
+        : 'Gmail';
     applyResponse(
       res,
-      `Imported ${totalAdded} Gmail receipts & updated your report (${payload.skippedDuplicates} duplicates skipped)`
+      `Imported ${totalAdded} ${label} receipts & updated your report (${payload.skippedDuplicates} duplicates skipped)`
     );
   };
 

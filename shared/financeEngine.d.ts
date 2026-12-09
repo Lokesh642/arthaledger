@@ -313,29 +313,35 @@ export function parseUniversalStatementText(rawText: string): Array<{
   summary: string;
   payload: Record<string, any>;
 }>;
+export interface ParsedImportCandidate {
+  target: 'quickCommerceOrders' | 'otherExpenses';
+  merchantKey: string;
+  sourceChannel: 'gmail' | 'sms';
+  sourceMessageId: string;
+  orderRef?: string;
+  transactionId?: string;
+  isBankAlert: boolean;
+  payload: Record<string, any>;
+}
+
 export function parseGmailReceiptMessage(email: {
   id: string;
   from?: string;
   subject?: string;
   bodyText?: string;
   dateIso?: string;
-}): {
-  target: 'quickCommerceOrders' | 'otherExpenses';
-  merchantKey: string;
-  sourceMessageId: string;
-  orderRef?: string;
-  isBankAlert: boolean;
-  payload: Record<string, any>;
-} | null;
+}): ParsedImportCandidate | null;
+
+export function parseSmsTransactionMessage(sms: {
+  id: string;
+  address?: string;
+  body?: string;
+  dateMs?: number;
+  dateIso?: string;
+}): ParsedImportCandidate | null;
+
 export function deduplicateImportedTransactions(
-  candidates: Array<{
-    target: 'quickCommerceOrders' | 'otherExpenses';
-    merchantKey: string;
-    sourceMessageId: string;
-    orderRef?: string;
-    isBankAlert: boolean;
-    payload: Record<string, any>;
-  }>,
+  candidates: ParsedImportCandidate[],
   existingLedger: any
 ): {
   uniqueQuickCommerce: Array<Record<string, any>>;

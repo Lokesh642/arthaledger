@@ -5,6 +5,7 @@ import {
   Gauge,
   Mail,
   MapPin,
+  MessageSquareText,
   Pencil,
   Plus,
   RefreshCw,
@@ -17,6 +18,12 @@ import {
 import { computeOtherExpensesSummary, formatINR } from '../../shared/financeEngine';
 import { connectGoogleDrive } from '../services/googleDriveSync';
 import { syncGmailInboxReceipts, type GmailSyncProgress } from '../services/gmailReceiptSync';
+import {
+  isNativeAndroidSmsSupported,
+  parseAndDedupPastedSmsText,
+  syncAndroidSmsReceipts,
+  syncCombinedGmailAndSmsReceipts,
+} from '../services/smsReceiptSync';
 import type {
   CollectionName,
   FinancialReport,
@@ -46,6 +53,8 @@ interface Props {
     scannedEmails: number;
     totalMatched: number;
     syncedAt: string;
+    source?: 'gmail' | 'sms' | 'combined';
+    smsTotalMatched?: number;
   }) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
 }
@@ -81,6 +90,9 @@ export const ExpensesTab: React.FC<Props> = ({
   const [gmailProgress, setGmailProgress] = useState<GmailSyncProgress | null>(null);
   const [gmailStatus, setGmailStatus] = useState<string | null>(null);
   const [gmailError, setGmailError] = useState<string | null>(null);
+  const [showSmsPaste, setShowSmsPaste] = useState(false);
+  const [smsPasteDraft, setSmsPasteDraft] = useState('');
+  const androidSmsSupported = isNativeAndroidSmsSupported();
 
   const [budgetDraft, setBudgetDraft] = useState({
     quickCommerce: String(ledger.profile.categoryBudgets?.quickCommerce || 4500),
@@ -189,10 +201,10 @@ export const ExpensesTab: React.FC<Props> = ({
         mode,
         onProgress: (p) => setGmailProgress(p),
       });
-      await onGmailImport(res);
+      await onGmailImport({ ...res, source: 'gmail' });
       const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
       setGmailStatus(
-        `Scanned ${res.scannedEmails} new inbox emails (${res.totalMatched} matched total): imported ${addedTotal} transactions (${res.uniqueQuickCommerce.length} Swiggy/Zomato/Zepto, ${res.uniqueOtherExpenses.length} Amazon/Flipkart/Myntra/Rapido/Ola/Fuel) and skipped ${res.skippedDuplicates} duplicates.`
+        `Gmail: Scanned ${res.scannedEmails} new emails (${res.totalMatched} matched): imported ${addedTotal} transactions (${res.uniqueQuickCommerce.length} Swiggy/Zomato/Zepto, ${res.uniqueOtherExpenses.length} Shopping/Rides/Other) and skipped ${res.skippedDuplicates} duplicates.`
       );
     } catch (err) {
       setGmailError(err instanceof Error ? err.message : 'Gmail sync failed');
@@ -202,33 +214,126 @@ export const ExpensesTab: React.FC<Props> = ({
     }
   };
 
+  const handleSmsSync = async (mode: 'full' | 'recent') => {
+    try {
+      setGmailBusy(true);
+      setGmailError(null);
+      setGmailStatus(null);
+      const res = await syncAndroidSmsReceipts(ledger, { mode });
+      await onGmailImport({
+        uniqueQuickCommerce: res.uniqueQuickCommerce,
+        uniqueOtherExpenses: res.uniqueOtherExpenses,
+        skippedDuplicates: res.skippedDuplicates,
+        scannedEmails: 0,
+        totalMatched: ledger.meta?.gmailScannedCount || 0,
+        syncedAt: res.syncedAt,
+        source: 'sms',
+        smsTotalMatched: res.matchedSms,
+      });
+      const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
+      setGmailStatus(
+        `Mobile SMS: Scanned ${res.scannedSms} SMS messages (${res.matchedSms} matched): imported ${addedTotal} transactions and skipped ${res.skippedDuplicates} duplicates via Txn ID & amount matching.`
+      );
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : 'Mobile SMS scan failed');
+    } finally {
+      setGmailBusy(false);
+    }
+  };
+
+  const handleCombinedSync = async (mode: 'full' | 'recent') => {
+    try {
+      setGmailBusy(true);
+      setGmailError(null);
+      setGmailStatus(null);
+      const res = await syncCombinedGmailAndSmsReceipts(ledger, {
+        mode,
+        onProgress: (p) => setGmailProgress(p),
+      });
+      await onGmailImport({
+        uniqueQuickCommerce: res.uniqueQuickCommerce,
+        uniqueOtherExpenses: res.uniqueOtherExpenses,
+        skippedDuplicates: res.skippedDuplicates,
+        scannedEmails: res.scannedEmails,
+        totalMatched: res.totalMatched,
+        syncedAt: res.syncedAt,
+        source: 'combined',
+        smsTotalMatched: res.matchedSms,
+      });
+      const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
+      setGmailStatus(
+        `Combined Sync: Checked ${res.scannedEmails} emails + ${res.scannedSms} mobile SMS messages. Imported ${addedTotal} unique transactions and skipped ${res.skippedDuplicates} duplicates.`
+      );
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : 'Combined Gmail + SMS sync failed');
+    } finally {
+      setGmailBusy(false);
+      setGmailProgress(null);
+    }
+  };
+
+  const handlePasteSmsImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!smsPasteDraft.trim()) return;
+    const res = parseAndDedupPastedSmsText(smsPasteDraft, ledger);
+    await onGmailImport({
+      uniqueQuickCommerce: res.uniqueQuickCommerce,
+      uniqueOtherExpenses: res.uniqueOtherExpenses,
+      skippedDuplicates: res.skippedDuplicates,
+      scannedEmails: 0,
+      totalMatched: ledger.meta?.gmailScannedCount || 0,
+      syncedAt: res.syncedAt,
+      source: 'sms',
+      smsTotalMatched: res.matchedSms,
+    });
+    const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
+    setGmailStatus(
+      `SMS Text Import: Parsed ${res.matchedSms} alerts from ${res.scannedSms} lines, imported ${addedTotal} unique transactions, and skipped ${res.skippedDuplicates} duplicates.`
+    );
+    setSmsPasteDraft('');
+    setShowSmsPaste(false);
+  };
+
   return (
     <div className="tab-stack">
-      {/* Gmail Inbox Auto-Sync Card */}
+      {/* Gmail & Mobile SMS Auto-Sync Card */}
       <section className="card dedup-banner">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <div className="title-with-icon">
             <Mail size={18} className="icon-emerald" />
             <div>
-              <h3>Gmail Inbox Receipt &amp; Bank Alert Auto-Sync</h3>
+              <h3>Gmail &amp; Mobile SMS Transaction Auto-Sync</h3>
               <p className="muted-sm">
-                Auto-imports Swiggy, Zomato, Zepto, Amazon, Myntra, Flipkart, Rapido, Ola &amp;
-                UPI/Bank alerts across your entire inbox with zero duplicates.
+                Tracks Swiggy, Zomato, Zepto, Amazon, Flipkart, Myntra, Rapido, Ola &amp; UPI/Bank
+                debits while excluding credit card bills (e.g. Amazon Pay ICICI) and deduplicating
+                by Txn ID, Order ID &amp; amount.
                 {ledger.meta?.gmailLastSyncedAt && (
-                  <> Last synced: {new Date(ledger.meta.gmailLastSyncedAt).toLocaleString()}</>
+                  <> Gmail: {new Date(ledger.meta.gmailLastSyncedAt).toLocaleString()} ·</>
+                )}
+                {ledger.meta?.smsLastSyncedAt && (
+                  <> SMS: {new Date(ledger.meta.smsLastSyncedAt).toLocaleString()}</>
                 )}
               </p>
             </div>
           </div>
           <div className="add-btn-group">
+            {androidSmsSupported && (
+              <button
+                type="button"
+                className="btn-primary-sm"
+                disabled={gmailBusy}
+                onClick={() => handleCombinedSync('full')}
+              >
+                <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Sync Gmail + Mobile SMS
+              </button>
+            )}
             <button
               type="button"
-              className="btn-primary-sm"
+              className={androidSmsSupported ? 'btn-outline-sm' : 'btn-primary-sm'}
               disabled={gmailBusy}
               onClick={() => handleGmailSync('full')}
             >
-              <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Scan Full Inbox (All
-              History)
+              <Mail size={13} /> Scan Full Gmail
             </button>
             {ledger.meta?.gmailLastSyncedAt && (
               <button
@@ -240,8 +345,44 @@ export const ExpensesTab: React.FC<Props> = ({
                 Sync New Emails
               </button>
             )}
+            {androidSmsSupported ? (
+              <button
+                type="button"
+                className="btn-outline-sm"
+                disabled={gmailBusy}
+                onClick={() => handleSmsSync(ledger.meta?.smsLastSyncedAt ? 'recent' : 'full')}
+              >
+                <MessageSquareText size={13} />{' '}
+                {ledger.meta?.smsLastSyncedAt ? 'Sync Mobile SMS' : 'Scan Full SMS Inbox'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-outline-sm"
+                disabled={gmailBusy}
+                onClick={() => setShowSmsPaste((v) => !v)}
+              >
+                <MessageSquareText size={13} /> {showSmsPaste ? 'Hide SMS Paste' : 'Paste Mobile SMS'}
+              </button>
+            )}
           </div>
         </div>
+
+        {showSmsPaste && !androidSmsSupported && (
+          <form onSubmit={handlePasteSmsImport} className="modal-form" style={{ marginTop: 10 }}>
+            <textarea
+              rows={3}
+              placeholder="Paste bank/UPI SMS messages (one per line or blank-line separated, optional YYYY-MM-DD date). Duplicates vs Gmail are automatically skipped via Txn ID + amount."
+              value={smsPasteDraft}
+              onChange={(e) => setSmsPasteDraft(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="submit" className="btn-primary-sm">
+                Import &amp; Deduplicate SMS
+              </button>
+            </div>
+          </form>
+        )}
 
         {gmailProgress && (
           <div className="pill-neutral tabular" style={{ marginTop: 4 }}>
@@ -258,21 +399,23 @@ export const ExpensesTab: React.FC<Props> = ({
         {gmailError && (
           <div className="inline-alert warning" style={{ marginTop: 8 }}>
             <span style={{ flex: 1 }}>{gmailError}</span>
-            <button
-              type="button"
-              className="btn-primary-sm"
-              onClick={async () => {
-                try {
-                  await connectGoogleDrive(true);
-                  setGmailError(null);
-                  setGmailStatus('Gmail permission granted! Click Scan Full Inbox now.');
-                } catch (e) {
-                  setGmailError(e instanceof Error ? e.message : 'Permission grant failed');
-                }
-              }}
-            >
-              Grant Gmail Access
-            </button>
+            {!/sms/i.test(gmailError) && (
+              <button
+                type="button"
+                className="btn-primary-sm"
+                onClick={async () => {
+                  try {
+                    await connectGoogleDrive(true);
+                    setGmailError(null);
+                    setGmailStatus('Gmail permission granted! Click Scan Full Gmail now.');
+                  } catch (e) {
+                    setGmailError(e instanceof Error ? e.message : 'Permission grant failed');
+                  }
+                }}
+              >
+                Grant Gmail Access
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -577,10 +720,14 @@ export const ExpensesTab: React.FC<Props> = ({
                         </td>
                         <td data-label="Description">
                           <strong>{exp.title}</strong>
-                          {(exp.notes || exp.odometerKm) && (
+                          {(exp.notes || exp.odometerKm || exp.transactionId || exp.orderRef) && (
                             <div className="muted-xs">
                               {exp.odometerKm ? `${exp.odometerKm.toLocaleString('en-IN')} km · ` : ''}
                               {exp.notes}
+                              {!exp.notes?.includes('Txn ') && exp.transactionId
+                                ? ` · Txn ${exp.transactionId}`
+                                : ''}
+                              {exp.orderRef ? ` · Order ${exp.orderRef}` : ''}
                             </div>
                           )}
                         </td>

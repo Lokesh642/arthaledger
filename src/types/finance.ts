@@ -130,8 +130,10 @@ export interface QuickCommerceOrderItem extends SyncMetaFields {
   feesAndTip: number;
   date: string;
   isLateNight: boolean;
+  sourceChannel?: 'gmail' | 'sms';
   sourceMessageId?: string;
   orderRef?: string;
+  transactionId?: string;
 }
 
 export interface OtherExpenseItem extends SyncMetaFields {
@@ -151,8 +153,10 @@ export interface OtherExpenseItem extends SyncMetaFields {
   notes?: string;
   odometerKm?: number;
   isRecurring?: boolean;
+  sourceChannel?: 'gmail' | 'sms';
   sourceMessageId?: string;
   orderRef?: string;
+  transactionId?: string;
   merchant?: string;
 }
 
@@ -174,6 +178,8 @@ export interface Ledger {
     updatedAt?: string;
     gmailLastSyncedAt?: string;
     gmailScannedCount?: number;
+    smsLastSyncedAt?: string;
+    smsScannedCount?: number;
   };
   profile: UserProfile;
   loans: LoanItem[];

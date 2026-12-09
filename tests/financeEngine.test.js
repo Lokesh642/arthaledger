@@ -19,6 +19,7 @@ import {
   mergeLedgers,
   parseGmailReceiptMessage,
   parseQuickCommerceText,
+  parseSmsTransactionMessage,
   parseUniversalStatementText,
   toMonthlyPremium,
 } from '../shared/financeEngine.js';
@@ -410,6 +411,64 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(deduped.uniqueQuickCommerce[0].sourceMessageId, 'msg-swiggy-1');
     assert.equal(deduped.uniqueOtherExpenses.length, 0);
     assert.equal(deduped.skippedDuplicates, 2);
+  });
+
+  it('ignores Amazon Pay ICICI credit card bills, scrubs co-brand cards, and dedups Gmail + SMS by Txn ID', () => {
+    const iciciBill = parseGmailReceiptMessage({
+      id: 'msg-icici-bill',
+      from: 'estatement@icicibank.com',
+      subject: 'Your Amazon Pay ICICI Bank Credit Card Statement for Nov 2026',
+      bodyText: 'Total Amount Due: Rs. 34,250.00 Minimum Amount Due: Rs. 1,750.00 Due Date: 2026-12-18',
+      dateIso: '2026-12-01',
+    });
+    assert.equal(iciciBill, null);
+
+    const iciciCardPayment = parseSmsTransactionMessage({
+      id: '9001',
+      address: 'VK-ICICIB',
+      body: 'Dear Customer, payment of Rs. 34,250.00 towards your Amazon Pay ICICI Credit Card XX1234 has been received.',
+      dateIso: '2026-12-05',
+    });
+    assert.equal(iciciCardPayment, null);
+
+    const swiggyViaAmazonCard = parseSmsTransactionMessage({
+      id: '9002',
+      address: 'VK-ICICIB',
+      body: 'INR 485.00 spent on Amazon Pay ICICI Bank Credit Card XX1234 at BUNDL TECHNOLOGIES on 06-12-26. UPI Ref 432198765432. Avl Limit INR 1,40,000',
+      dateIso: '2026-12-06',
+    });
+    assert.equal(swiggyViaAmazonCard.target, 'quickCommerceOrders');
+    assert.equal(swiggyViaAmazonCard.payload.platform, 'Swiggy Food');
+    assert.equal(swiggyViaAmazonCard.payload.amount, 485);
+    assert.equal(swiggyViaAmazonCard.transactionId, '432198765432');
+
+    const zomatoReceipt = parseGmailReceiptMessage({
+      id: 'msg-zom-99',
+      from: 'noreply@zomato.com',
+      subject: 'Order summary from Zomato',
+      bodyText: 'Item Total ₹390 Discount -₹50 Total Bill ₹340.00 UPI Ref 998877665544',
+      dateIso: '2026-12-07',
+    });
+    assert.equal(zomatoReceipt.payload.platform, 'Zomato');
+    assert.equal(zomatoReceipt.payload.amount, 340);
+
+    const zomatoSms = parseSmsTransactionMessage({
+      id: '9003',
+      address: 'JD-HDFCBK',
+      body: 'Sent Rs.340.00 from HDFC Bank A/c *4321 To ZOMATO on 07-12-26. Ref No 998877665544. Avl Bal Rs.25,000',
+      dateIso: '2026-12-07',
+    });
+    assert.equal(zomatoSms.transactionId, '998877665544');
+
+    const deduped = deduplicateImportedTransactions([zomatoSms, zomatoReceipt, swiggyViaAmazonCard], {
+      quickCommerceOrders: [],
+      otherExpenses: [],
+    });
+    assert.equal(deduped.uniqueQuickCommerce.length, 2);
+    assert.equal(deduped.skippedDuplicates, 1);
+    const keptZomato = deduped.uniqueQuickCommerce.find((x) => x.platform === 'Zomato');
+    assert.equal(keptZomato.sourceMessageId, 'msg-zom-99');
+    assert.equal(keptZomato.transactionId, '998877665544');
   });
 });
 

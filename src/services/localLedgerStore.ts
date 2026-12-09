@@ -212,9 +212,18 @@ export const localLedgerStore = {
     uniqueOtherExpenses: Array<Record<string, unknown>>;
     syncedAt: string;
     totalMatched: number;
+    source?: 'gmail' | 'sms' | 'combined';
+    smsTotalMatched?: number;
   }) {
     const current = readLocalLedger();
-    saveUndoSnapshot('Before Gmail Inbox Import', current);
+    saveUndoSnapshot(
+      payload.source === 'sms'
+        ? 'Before Mobile SMS Import'
+        : payload.source === 'combined'
+        ? 'Before Gmail + SMS Import'
+        : 'Before Gmail Inbox Import',
+      current
+    );
     const now = new Date().toISOString();
 
     const newQc = payload.uniqueQuickCommerce.map((item) => ({
@@ -229,14 +238,22 @@ export const localLedgerStore = {
       updatedAt: now,
     })) as NonNullable<Ledger['otherExpenses']>;
 
+    const nextMeta = {
+      ...(current.meta || {}),
+      isSampleData: false,
+    };
+    if (payload.source !== 'sms') {
+      nextMeta.gmailLastSyncedAt = payload.syncedAt;
+      nextMeta.gmailScannedCount = payload.totalMatched;
+    }
+    if (payload.source === 'sms' || payload.source === 'combined') {
+      nextMeta.smsLastSyncedAt = payload.syncedAt;
+      nextMeta.smsScannedCount = payload.smsTotalMatched ?? payload.totalMatched;
+    }
+
     const saved = writeLocalLedger({
       ...current,
-      meta: {
-        ...(current.meta || {}),
-        isSampleData: false,
-        gmailLastSyncedAt: payload.syncedAt,
-        gmailScannedCount: payload.totalMatched,
-      },
+      meta: nextMeta,
       quickCommerceOrders: [...newQc, ...(current.quickCommerceOrders || [])],
       otherExpenses: [...newExp, ...(current.otherExpenses || [])],
     });

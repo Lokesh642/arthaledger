@@ -1803,106 +1803,247 @@ export function mergeLedgers(localLedger, remoteLedger) {
   return merged;
 }
 
-/**
- * Parse a Gmail order receipt or bank/UPI transaction email into a structured expense candidate.
- * Returns null if the email looks like a promo newsletter, OTP, or lacks a valid payment amount.
- * @param {object} email
- */
-export function parseGmailReceiptMessage(email) {
-  const id = String(email?.id || '');
-  const from = String(email?.from || '').toLowerCase();
-  const subject = String(email?.subject || '');
-  const bodyText = String(email?.bodyText || '');
-  const combined = `${subject}\n${bodyText}`;
+function formatLocalDateFromMs(ms) {
+  const d = new Date(Number(ms));
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function normalizeRefToken(raw) {
+  if (!raw) return undefined;
+  const cleaned = String(raw).replace(/^#+/, '').trim().toUpperCase();
+  if (cleaned.length < 5 || !/\d/.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+function extractTransactionIds(text) {
+  const txnMatch = text.match(
+    /(?:upi\s*(?:ref(?:\s*(?:no|id))?|id|txn(?:\s*id)?)|utr(?:\s*no)?|rrn|txn\s*(?:id|ref|no|#)|transaction\s*(?:id|ref(?:erence)?|no|#)|ref(?:erence)?\s*(?:no|id|#)|auth\s*code)\s*[:#.\-\s]*#?\s*([A-Z0-9\-]{6,28})/i
+  );
+  const slashUpiMatch = !txnMatch ? text.match(/\bUPI\/(\d{9,16})\b/i) : null;
+  const transactionId = normalizeRefToken(txnMatch?.[1] || slashUpiMatch?.[1]);
+
+  const orderMatch = text.match(
+    /(?:order\s*(?:id|no|number|#)?|invoice\s*(?:id|no|#)?|ride\s*(?:id|#)?|crn|booking\s*(?:id|no|#)?)\s*[:#.\-\s]*#?\s*([A-Z0-9\-]{5,28})/i
+  );
+  const orderRef = normalizeRefToken(orderMatch?.[1]);
+  return { transactionId, orderRef };
+}
+
+function extractTransactionAmount(combined) {
+  const sanitized = combined
+    // Negative discount/coupon figures (e.g. -₹50, ₹-50)
+    .replace(/(?:-\s*(?:₹|rs\.?|inr)\s*[0-9,]+(?:\.[0-9]+)?|(?:₹|rs\.?|inr)\s*-\s*[0-9,]+(?:\.[0-9]+)?)/gi, ' ')
+    // Balances, card limits, savings, cashbacks, rewards
+    .replace(
+      /(?:up\s*to|save[sd]?|discount|cashback|off|worth|avail(?:able)?\s*(?:bal(?:ance)?|limit|credit\s*limit)|avl\.?\s*(?:bal|lmt|limit)|(?:closing\s*)?bal(?:ance)?\s*(?:is)?|total\s*limit|reward\s*points?|supercoins?)\s*(?:is|of|:|\-)?\s*(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?/gi,
+      ' '
+    );
+
+  const priorityMatch = sanitized.match(
+    /(?:grand\s*total|order\s*total|total\s*bill|total\s*paid|amount\s*paid|net\s*(?:amount|payable)|to\s*pay|bill\s*amount|total\s*fare|you\s*paid|paid\s*(?:via|using|through)?\s*(?:upi|card|online|wallet)?|sent|txn\s*of|transaction\s*of|debited\s*(?:by|for|with|of)?|spent|charged)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  if (priorityMatch) return Number(priorityMatch[1].replace(/,/g, ''));
+
+  const suffixVerbMatch = sanitized.match(
+    /(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)\s*(?:has\s*been\s*|is\s*)?(?:debited|spent|paid|deducted|charged)/i
+  );
+  if (suffixVerbMatch) return Number(suffixVerbMatch[1].replace(/,/g, ''));
+
+  const totalLineMatch = sanitized.match(
+    /\b(?:total|amount)\b\s*[:\-]?\s*(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  if (totalLineMatch) return Number(totalLineMatch[1].replace(/,/g, ''));
+
+  const fallbackMatch = sanitized.match(
+    /(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  return fallbackMatch ? Number(fallbackMatch[1].replace(/,/g, '')) : 0;
+}
+
+function scrubCoBrandedCards(text) {
+  return String(text || '')
+    .replace(/\bamazon\s*pay\s*icici(?:\s*bank)?(?:\s*credit|\s*debit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\bicici(?:\s*bank)?\s*amazon\s*pay(?:\s*credit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\bflipkart\s*axis(?:\s*bank)?(?:\s*credit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\bswiggy\s*hdfc(?:\s*bank)?(?:\s*credit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\bmyntra\s*kotak(?:\s*bank)?(?:\s*credit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\bzomato\s*(?:edition|rbl)(?:\s*credit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\b(?:airtel\s*axis|paytm\s*(?:hdfc|sbi))(?:\s*bank)?(?:\s*credit)?\s*card\b/gi, ' CC_CARD ')
+    .replace(/\b(?:earn|get|unlock|unlimited)\s*\d+%\s*(?:back|cashback)\s*(?:with|on)\s*amazon\s*pay\s*icici[^\n.]*/gi, ' ');
+}
+
+function extractBankAlertPayee(scrubbedText) {
+  const m = scrubbedText.match(
+    /(?:\bat\b|\bto\s*vpa\b|\bto\b|\btowards\b|\bmerchant[:\s]+|\binfo[:\s\/-]+)\s*([A-Za-z0-9][A-Za-z0-9._\- &]{2,34})/i
+  );
+  if (!m) return '';
+  return m[1]
+    .replace(/\b(on|via|for|ref|upi|utr|rrn|avl|bal|date|not)\b.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseTransactionMessage({ id, sourceChannel = 'gmail', from = '', subject = '', bodyText = '', dateIso }) {
+  const msgId = String(id || '');
+  const sender = String(from || '').toLowerCase();
+  const subj = String(subject || '');
+  const body = String(bodyText || '');
+  const combined = `${subj}\n${body}`;
   const lower = combined.toLowerCase();
 
-  if (!id || !combined.trim()) return null;
+  if (!msgId || !combined.trim()) return null;
 
-  // Reject promo newsletters, OTPs, and non-payment marketing emails
-  const hasReceiptSignal =
-    /\b(order|invoice|receipt|delivered|ride|trip|debited|paid|payment|bill|total|grand total|amount paid|upi)\b/i.test(
+  // 1. Reject OTPs & verification codes immediately
+  if (
+    /\b(otp|one[\s\-]*time\s*password|verification\s*code|do\s*not\s*share\s*this\s*(?:code|otp|pin)|login\s*code)\b/i.test(
       combined
-    );
-  const isPromoNoise =
-    /\b(otp|one time password|verification code|flat\s+\d+%\s+off|up to\s*₹?\s*\d+\s*off|win\s+up\s+to|unsubscribe.*offer|wishlist)\b/i.test(
-      subject
-    ) && !/\b(order|invoice|receipt|delivered|debited|paid|ride)\b/i.test(subject);
-
-  if (!hasReceiptSignal || isPromoNoise) return null;
-
-  // Detect merchant & whether this is a generic bank/UPI alert
-  let merchantKey = '';
-  let isBankAlert = false;
-
-  if (from.includes('swiggy') || /\bswiggy\b/i.test(combined)) {
-    merchantKey = /\binstamart\b/i.test(combined) ? 'swiggy_instamart' : 'swiggy_food';
-  } else if (from.includes('zomato') || /\bzomato\b/i.test(combined)) {
-    merchantKey = 'zomato';
-  } else if (from.includes('zepto') || /\bzepto\b/i.test(combined)) {
-    merchantKey = 'zepto';
-  } else if (from.includes('amazon') || /\bamazon\.in\b|\bamazon pay\b|\bamazon order\b/i.test(combined)) {
-    merchantKey = 'amazon';
-  } else if (from.includes('flipkart') || /\bflipkart\b/i.test(combined)) {
-    merchantKey = 'flipkart';
-  } else if (from.includes('myntra') || /\bmyntra\b/i.test(combined)) {
-    merchantKey = 'myntra';
-  } else if (from.includes('rapido') || /\brapido\b/i.test(combined)) {
-    merchantKey = 'rapido';
-  } else if (from.includes('olacabs') || /\bola\s*(cabs|ride|money|trip|electric)?\b/i.test(combined)) {
-    merchantKey = 'ola';
-  } else if (/\b(petrol|diesel|shell|iocl|bpcl|hpcl|indian\s*oil)\b/i.test(combined)) {
-    merchantKey = 'fuel';
+    )
+  ) {
+    return null;
   }
 
+  // 2. Reject Refunds, Cashbacks credited, Failed/Declined, Cancelled, Income Credits
   if (
-    /\b(debited|upi|a\/c|acct|card\s+ending|transaction\s+alert|spent\s+on\s+your)\b/i.test(combined) &&
-    !from.includes('swiggy') &&
-    !from.includes('zomato') &&
-    !from.includes('zepto') &&
-    !from.includes('amazon') &&
-    !from.includes('flipkart') &&
-    !from.includes('myntra') &&
-    !from.includes('rapido') &&
-    !from.includes('olacabs')
+    /\b(refund\s+(?:initiated|processed|credited|issued|of)|order\s+cancelled|cancellation\s+confirmed|txn\s+failed|transaction\s+(?:failed|declined)|payment\s+(?:failed|declined)|salary\s+credited|has\s+been\s+credited|credited\s+to\s+your(?:\s*bank)?\s*a\/c|credited\s+into\s+your)\b/i.test(
+      combined
+    )
   ) {
-    isBankAlert = true;
+    return null;
+  }
+
+  // 3. Reject Credit Card Statements, Monthly Bills, Due Alerts & Card Bill Payments (incl. Amazon Pay ICICI Card)
+  if (
+    /\b(e[\-\s]?statement|credit\s*card\s*statement|statement\s*(?:for|of)\s*(?:your|.*card)|total\s*amount\s*due|minimum\s*amount\s*due|min\.?\s*due|payment\s*due\s*date|bill\s*(?:generated|summary)|credit\s*card\s*bill|card\s*bill\s*payment|towards\s*(?:your\s*)?(?:credit\s*card|.*card\s*(?:no|ending|xx|xxxx))|payment\s*(?:received|credited)\s*(?:for|towards)\s*(?:your\s*)?(?:icici|hdfc|axis|sbi|kotak|amazon\s*pay)?\s*credit\s*card|cred\s*(?:club\s*)?bill\s*payment)\b/i.test(
+      combined
+    )
+  ) {
+    return null;
+  }
+
+  // 4. Reject upcoming auto-debit/mandate reminders that haven't actually executed yet
+  const hasDebitProof =
+    /\b(debited|spent|deducted|you\s*paid|paid|sent|ordered|delivered|invoice|receipt|grand\s*total|order\s*total|total\s*bill|total\s*paid|amount\s*paid|total\s*fare|item\s*total|bill\s*details|bill\s*amount|upi\s*ref|utr|rrn)\b/i.test(
+      combined
+    ) || /\border\s*(?:#|no\.?|id)\s*[:#.\-\s]*[a-z0-9\-]*\d/i.test(combined);
+  if (
+    /\b(upcoming\s*(?:auto[\-\s]?debit|mandate|emi)|will\s*be\s*debited|sihub|e[\-\s]?mandate\s*(?:registered|upcoming))\b/i.test(
+      combined
+    ) &&
+    !/\b(debited|spent|deducted)\b/i.test(combined)
+  ) {
+    return null;
+  }
+
+  // 5. Filter promotional noise unless explicit receipt/payment proof exists
+  const isPromoText =
+    /\b(flat\s+\d+%\s*off|up\s+to\s*\d+%\s*off|up\s+to\s*₹?\s*\d+\s*off|use\s+code|coupon\s+code|valid\s+till|order\s+now|shop\s+now|sale\s+is\s+live|ends\s+tonight|win\s+up\s+to|wishlist|price\s+drop)\b/i.test(
+      combined
+    );
+  const hasStrongPaymentProof =
+    /\b(debited|spent|upi\s*ref|utr|rrn|txn\s*id|transaction\s*id|invoice|grand\s*total|order\s*total|total\s*paid|amount\s*paid)\b/i.test(
+      combined
+    ) || /\border\s*(?:#|id|no\.?)\s*[:#.\-\s]*[a-z0-9\-]*\d/i.test(combined);
+  if (!hasDebitProof || (isPromoText && !hasStrongPaymentProof)) {
+    return null;
+  }
+
+  // 6. Scrub co-branded credit card labels BEFORE detecting merchant (prevents "Amazon Pay ICICI Card" -> Amazon spend!)
+  const scrubbed = scrubCoBrandedCards(combined);
+
+  const isDirectMerchantSender =
+    sender.includes('swiggy') ||
+    sender.includes('zomato') ||
+    sender.includes('zepto') ||
+    sender.includes('amazon') ||
+    sender.includes('flipkart') ||
+    sender.includes('myntra') ||
+    sender.includes('rapido') ||
+    sender.includes('olacabs');
+
+  const isBankAlert =
+    sourceChannel === 'sms' ||
+    (!isDirectMerchantSender &&
+      /\b(debited|upi|a\/c|acct|card\s+ending|xx\d{2,4}|transaction\s+alert|spent\s+on|sent\s*(?:rs|inr|₹)|utr|rrn)\b/i.test(
+        combined
+      ));
+
+  // Detect merchant prioritizing sender domain -> known merchant/legal UPI names -> generic bank debit
+  let merchantKey = '';
+  let genericPayee = '';
+
+  if (sender.includes('swiggy') || /\b(swiggy|swiggyupi|bundl)\b/i.test(scrubbed)) {
+    merchantKey = /\binstamart\b/i.test(scrubbed) ? 'swiggy_instamart' : 'swiggy_food';
+  } else if (sender.includes('zomato') || /\b(zomato|eternal\s*ltd|eternal\s*limited)\b/i.test(scrubbed)) {
+    merchantKey = 'zomato';
+  } else if (sender.includes('zepto') || /\b(zepto|kiranakart|geddit)\b/i.test(scrubbed)) {
+    merchantKey = 'zepto';
+  } else if (sender.includes('rapido') || /\b(rapido|roppen)\b/i.test(scrubbed)) {
+    merchantKey = 'rapido';
+  } else if (
+    sender.includes('olacabs') ||
+    /\b(olacabs|ola\s*(?:cabs|ride|money|electric|auto)|ani\s*technologies)\b/i.test(scrubbed) ||
+    /\bola\b/i.test(scrubbed)
+  ) {
+    merchantKey = 'ola';
+  } else if (
+    sender.includes('amazon') ||
+    /\b(amazon\.in|amazon\s*seller|asspl|amazon\s*order|ordered\s*on\s*amazon|amazon\s*pay\s*(?:upi|wallet|balance)|amazon)\b/i.test(
+      scrubbed
+    )
+  ) {
+    merchantKey = 'amazon';
+  } else if (sender.includes('flipkart') || /\b(flipkart|ekart)\b/i.test(scrubbed)) {
+    merchantKey = 'flipkart';
+  } else if (sender.includes('myntra') || /\bmyntra\b/i.test(scrubbed)) {
+    merchantKey = 'myntra';
+  } else if (
+    /\b(petrol|diesel|shell|iocl|bpcl|hpcl|indian\s*oil|bharat\s*petroleum|nayara|jio[\-\s]?bp)\b/i.test(
+      scrubbed
+    )
+  ) {
+    merchantKey = 'fuel';
+  } else if (
+    isBankAlert &&
+    /\b(debited|spent|paid|sent|deducted|withdrawn)\b/i.test(combined) &&
+    !/\b(atm\s*cash|cash\s*withdrawal|self\s*transfer)\b/i.test(combined)
+  ) {
+    genericPayee = extractBankAlertPayee(scrubbed);
+    if (
+      /\b(airtel|jio|vodafone|vi\b|bescom|electricity|broadband|fibernet|tata\s*power|bbps|billdesk|gas\s*bill)\b/i.test(
+        scrubbed
+      )
+    ) {
+      merchantKey = 'utilities';
+    } else if (
+      /\b(irctc|redbus|makemytrip|goibibo|indigo|air\s*india|metro|bmrcl|dmrc|fastag|toll)\b/i.test(
+        scrubbed
+      )
+    ) {
+      merchantKey = 'travel';
+    } else if (genericPayee) {
+      merchantKey = `bank_${normalizeName(genericPayee).slice(0, 20) || 'debit'}`;
+    }
   }
 
   if (!merchantKey) return null;
 
-  // Extract payment amount prioritizing explicit invoice/paid lines over discount/offer lines
-  const sanitized = combined.replace(
-    /(?:up to|save|discount|cashback|off|worth)\s*(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?/gi,
-    ' '
-  );
-  const priorityAmountMatch = sanitized.match(
-    /(?:grand\s*total|order\s*total|total\s*paid|amount\s*paid|bill\s*amount|total\s*fare|you\s*paid|debited\s*(?:by|for|with)?|spent)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
-  );
-  let amount = 0;
-  if (priorityAmountMatch) {
-    amount = Number(priorityAmountMatch[1].replace(/,/g, ''));
-  } else {
-    const fallbackMatch = sanitized.match(
-      /(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
-    );
-    if (fallbackMatch) {
-      amount = Number(fallbackMatch[1].replace(/,/g, ''));
-    }
-  }
+  const amount = extractTransactionAmount(combined);
   if (!amount || Number.isNaN(amount) || amount <= 0 || amount > 500000) return null;
 
-  // Extract Order ID / Reference for cross-email dedup
-  const refMatch = combined.match(
-    /(?:order\s*(?:id|no|#)?|invoice\s*(?:no|#)?|ride\s*(?:id|#)?|crn|upi\s*ref(?:erence)?)\s*[:#\-]?\s*([A-Z0-9\-]{5,24})/i
-  );
-  const orderRef = refMatch ? refMatch[1].toUpperCase() : undefined;
+  const { transactionId, orderRef } = extractTransactionIds(combined);
 
   const date =
-    email?.dateIso && /^\d{4}-\d{2}-\d{2}/.test(email.dateIso)
-      ? email.dateIso.slice(0, 10)
+    dateIso && /^\d{4}-\d{2}-\d{2}/.test(dateIso)
+      ? dateIso.slice(0, 10)
       : new Date().toISOString().slice(0, 10);
 
-  const cleanTitle = subject.replace(/^(re|fwd):\s*/i, '').trim().slice(0, 72);
+  const cleanSubject = subj.replace(/^(re|fwd):\s*/i, '').trim();
+  const cleanTitle =
+    (cleanSubject || genericPayee || '').slice(0, 72);
 
   // Route Food & Quick-Commerce into quickCommerceOrders
   if (
@@ -1929,29 +2070,40 @@ export function parseGmailReceiptMessage(email) {
     return {
       target: 'quickCommerceOrders',
       merchantKey,
-      sourceMessageId: id,
+      sourceChannel,
+      sourceMessageId: msgId,
       orderRef,
+      transactionId,
       isBankAlert,
       payload: {
         platform,
-        title: cleanTitle || `${platform} Order`,
+        title: cleanTitle || `${platform} ${sourceChannel === 'sms' ? 'SMS Debit' : 'Order'}`,
         category,
         amount: Math.round(amount),
         feesAndTip: 0,
         date,
         isLateNight: category === 'Late-Night Impulse',
-        sourceMessageId: id,
+        sourceChannel,
+        sourceMessageId: msgId,
         orderRef,
+        transactionId,
       },
     };
   }
 
-  // Route Amazon, Flipkart, Myntra, Rapido, Ola, Fuel into otherExpenses
-  let category = 'Online Shopping';
-  let merchantLabel = 'Amazon';
-  if (merchantKey === 'flipkart') merchantLabel = 'Flipkart';
-  else if (merchantKey === 'myntra') merchantLabel = 'Myntra';
-  else if (merchantKey === 'rapido') {
+  // Route Amazon, Flipkart, Myntra, Rapido, Ola, Fuel, Utilities, Travel & Verified Bank Debits into otherExpenses
+  let category = 'Shopping & Other';
+  let merchantLabel = genericPayee || 'Merchant';
+  if (merchantKey === 'amazon') {
+    category = 'Online Shopping';
+    merchantLabel = 'Amazon';
+  } else if (merchantKey === 'flipkart') {
+    category = 'Online Shopping';
+    merchantLabel = 'Flipkart';
+  } else if (merchantKey === 'myntra') {
+    category = 'Online Shopping';
+    merchantLabel = 'Myntra';
+  } else if (merchantKey === 'rapido') {
     category = 'Rides (Rapido / Ola)';
     merchantLabel = 'Rapido';
   } else if (merchantKey === 'ola') {
@@ -1960,25 +2112,83 @@ export function parseGmailReceiptMessage(email) {
   } else if (merchantKey === 'fuel') {
     category = 'Fuel';
     merchantLabel = 'Fuel Pump';
+  } else if (merchantKey === 'utilities') {
+    category = 'Utilities & Bills';
+    merchantLabel = genericPayee || 'Utility Bill';
+  } else if (merchantKey === 'travel') {
+    category = 'Travel & Commute';
+    merchantLabel = genericPayee || 'Travel';
   }
+
+  const channelTag =
+    sourceChannel === 'sms'
+      ? 'Mobile SMS'
+      : isBankAlert
+      ? 'Bank/UPI Email'
+      : 'Email Receipt';
 
   return {
     target: 'otherExpenses',
     merchantKey,
-    sourceMessageId: id,
+    sourceChannel,
+    sourceMessageId: msgId,
     orderRef,
+    transactionId,
     isBankAlert,
     payload: {
-      title: cleanTitle || `${merchantLabel} Expense`,
+      title: cleanTitle || `${merchantLabel} (${channelTag})`,
       category,
       amount: Math.round(amount),
       date,
-      notes: `${merchantLabel}${isBankAlert ? ' (Bank/UPI Alert)' : ' (Email Receipt)'}`,
+      notes: `${merchantLabel} (${channelTag})${transactionId ? ` · Txn ${transactionId}` : ''}`,
       merchant: merchantLabel,
-      sourceMessageId: id,
+      sourceChannel,
+      sourceMessageId: msgId,
       orderRef,
+      transactionId,
     },
   };
+}
+
+/**
+ * Parse a Gmail order receipt or bank/UPI transaction email into a structured expense candidate.
+ * Returns null if the email looks like a promo newsletter, OTP, credit card statement/bill, refund, or lacks a valid payment amount.
+ * @param {object} email
+ */
+export function parseGmailReceiptMessage(email) {
+  return parseTransactionMessage({
+    id: email?.id,
+    sourceChannel: 'gmail',
+    from: email?.from,
+    subject: email?.subject,
+    bodyText: email?.bodyText,
+    dateIso: email?.dateIso,
+  });
+}
+
+/**
+ * Parse an Android/Mobile SMS bank/UPI/merchant alert into a structured expense candidate.
+ * @param {object} sms
+ */
+export function parseSmsTransactionMessage(sms) {
+  const rawId = String(sms?.id || '');
+  if (!rawId) return null;
+  const sourceMessageId = rawId.startsWith('sms_') ? rawId : `sms_${rawId}`;
+  const dateIso =
+    sms?.dateIso && /^\d{4}-\d{2}-\d{2}/.test(sms.dateIso)
+      ? sms.dateIso
+      : sms?.dateMs
+      ? formatLocalDateFromMs(sms.dateMs)
+      : undefined;
+
+  return parseTransactionMessage({
+    id: sourceMessageId,
+    sourceChannel: 'sms',
+    from: sms?.address || '',
+    subject: '',
+    bodyText: sms?.body || '',
+    dateIso,
+  });
 }
 
 function dayDiffAbs(d1, d2) {
@@ -2002,13 +2212,16 @@ function inferMerchantKeyFromExisting(item, target) {
   if (text.includes('rapido')) return 'rapido';
   if (text.includes('ola')) return 'ola';
   if (item.category === 'Fuel') return 'fuel';
-  return normalizeName(item.category || '');
+  if (item.category === 'Utilities & Bills') return 'utilities';
+  if (item.category === 'Travel & Commute') return 'travel';
+  return normalizeName(item.merchant || item.category || '');
 }
 
 /**
- * Deduplicate parsed Gmail receipt & bank-alert candidates against existing ledger items
+ * Deduplicate parsed Gmail + Mobile SMS receipt & bank-alert candidates against existing ledger items
  * (including soft-deleted tombstones so deleted items are never re-imported) and against each other.
- * Prefers rich Merchant Receipts over generic Bank/UPI alerts when both represent the same purchase.
+ * Uses sourceMessageId, transactionId (UTR/UPI Ref/Txn ID), orderRef, and ±1 day + amount + merchant match.
+ * Prefers rich Merchant Receipts over generic Bank/UPI alerts / SMS when both represent the same purchase.
  * @param {Array} candidates
  * @param {object} existingLedger
  */
@@ -2017,31 +2230,36 @@ export function deduplicateImportedTransactions(candidates = [], existingLedger 
   const existingExp = existingLedger?.otherExpenses || [];
 
   const seenMsgIds = new Set();
+  const seenTxnIds = new Set();
   const seenOrderRefs = new Set();
   const existingSignatures = [];
 
   for (const item of existingQc) {
     if (item.sourceMessageId) seenMsgIds.add(item.sourceMessageId);
+    if (item.transactionId) seenTxnIds.add(String(item.transactionId).toUpperCase());
     if (item.orderRef) seenOrderRefs.add(String(item.orderRef).toUpperCase());
     existingSignatures.push({
       target: 'quickCommerceOrders',
       merchantKey: inferMerchantKeyFromExisting(item, 'quickCommerceOrders'),
       amount: Math.round(Number(item.amount) || 0),
       date: item.date,
+      payload: item,
     });
   }
   for (const item of existingExp) {
     if (item.sourceMessageId) seenMsgIds.add(item.sourceMessageId);
+    if (item.transactionId) seenTxnIds.add(String(item.transactionId).toUpperCase());
     if (item.orderRef) seenOrderRefs.add(String(item.orderRef).toUpperCase());
     existingSignatures.push({
       target: 'otherExpenses',
       merchantKey: inferMerchantKeyFromExisting(item, 'otherExpenses'),
       amount: Math.round(Number(item.amount) || 0),
       date: item.date,
+      payload: item,
     });
   }
 
-  // Sort merchant receipts BEFORE bank alerts so direct receipts win when both exist
+  // Sort merchant receipts BEFORE bank/SMS alerts so direct receipts win when both exist
   const sorted = [...candidates].sort((a, b) => Number(a.isBankAlert) - Number(b.isBankAlert));
 
   const uniqueQuickCommerce = [];
@@ -2050,38 +2268,53 @@ export function deduplicateImportedTransactions(candidates = [], existingLedger 
 
   for (const cand of sorted) {
     if (!cand || !cand.payload) continue;
+    const normTxnId = cand.transactionId ? String(cand.transactionId).toUpperCase() : '';
+    const normOrderRef = cand.orderRef ? String(cand.orderRef).toUpperCase() : '';
+
     if (seenMsgIds.has(cand.sourceMessageId)) {
       skippedDuplicates += 1;
       continue;
     }
-    if (cand.orderRef && seenOrderRefs.has(String(cand.orderRef).toUpperCase())) {
+    if (normTxnId && seenTxnIds.has(normTxnId)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    if (normOrderRef && seenOrderRefs.has(normOrderRef)) {
       skippedDuplicates += 1;
       continue;
     }
 
     const candAmt = Math.round(Number(cand.payload.amount) || 0);
     const candDate = cand.payload.date;
-    const isNearMatch = existingSignatures.some(
+    const nearMatch = existingSignatures.find(
       (sig) =>
         sig.target === cand.target &&
         sig.amount === candAmt &&
         (sig.merchantKey === cand.merchantKey ||
-          (sig.merchantKey.startsWith('swiggy') && cand.merchantKey.startsWith('swiggy'))) &&
+          (sig.merchantKey.startsWith('swiggy') && cand.merchantKey.startsWith('swiggy')) ||
+          (normTxnId && sig.payload?.transactionId && String(sig.payload.transactionId).toUpperCase() === normTxnId)) &&
         dayDiffAbs(sig.date, candDate) <= 1
     );
 
-    if (isNearMatch) {
+    if (nearMatch) {
+      // Carry forward transactionId onto newly accepted batch receipt if it lacked one
+      if (normTxnId && nearMatch.payload && !nearMatch.payload.transactionId) {
+        nearMatch.payload.transactionId = normTxnId;
+        seenTxnIds.add(normTxnId);
+      }
       skippedDuplicates += 1;
       continue;
     }
 
     seenMsgIds.add(cand.sourceMessageId);
-    if (cand.orderRef) seenOrderRefs.add(String(cand.orderRef).toUpperCase());
+    if (normTxnId) seenTxnIds.add(normTxnId);
+    if (normOrderRef) seenOrderRefs.add(normOrderRef);
     existingSignatures.push({
       target: cand.target,
       merchantKey: cand.merchantKey,
       amount: candAmt,
       date: candDate,
+      payload: cand.payload,
     });
 
     if (cand.target === 'quickCommerceOrders') {

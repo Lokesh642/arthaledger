@@ -53,6 +53,8 @@ export const api = {
     uniqueOtherExpenses: Array<Record<string, unknown>>;
     syncedAt: string;
     totalMatched: number;
+    source?: 'gmail' | 'sms' | 'combined';
+    smsTotalMatched?: number;
   }): Promise<LedgerResponse> => localLedgerStore.bulkImportGmailResults(payload),
 
   resetLedger: async (mode: 'sample' | 'empty'): Promise<LedgerResponse> =>
