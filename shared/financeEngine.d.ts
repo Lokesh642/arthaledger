@@ -233,6 +233,7 @@ export function computeRemainingMonths(
   fallbackRemaining?: number,
   refDate?: Date
 ): number;
+export function computeLoanPrincipalRemaining(loan: any, refDate?: Date): number;
 export function toMonthlyPremium(
   amount: number,
   frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual'

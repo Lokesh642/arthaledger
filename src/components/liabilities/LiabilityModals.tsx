@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { computeRemainingMonths, formatINR } from '../../../shared/financeEngine';
+import {
+  computeLoanPrincipalRemaining,
+  computeRemainingMonths,
+  formatINR,
+} from '../../../shared/financeEngine';
 import type {
   CollectionName,
   CreditCardBillItem,
@@ -71,7 +75,7 @@ export const LiabilityModals: React.FC<Props> = ({
   const [loanForm, setLoanForm] = useState({
     name: '',
     loanType: 'Personal' as LoanItem['loanType'],
-    principalRemaining: '',
+    totalLoanAmount: '',
     interestRate: '11.5',
     monthlyEmi: '',
     startDate: currentMonthStr,
@@ -128,7 +132,7 @@ export const LiabilityModals: React.FC<Props> = ({
       setLoanForm({
         name: it?.name || '',
         loanType: it?.loanType || 'Personal',
-        principalRemaining: it ? String(it.principalRemaining) : '',
+        totalLoanAmount: it ? String(it.totalLoanAmount ?? it.principalRemaining ?? '') : '',
         interestRate: it ? String(it.interestRate) : '11.5',
         monthlyEmi: it ? String(it.monthlyEmi) : '',
         startDate: it?.startDate || currentMonthStr,
@@ -163,6 +167,20 @@ export const LiabilityModals: React.FC<Props> = ({
         Number(loanForm.tenureMonths) || 0
       ),
     [loanForm.startDate, loanForm.tenureMonths]
+  );
+
+  const computedLoanPrincipal = useMemo(
+    () =>
+      computeLoanPrincipalRemaining({
+        totalLoanAmount: Number(loanForm.totalLoanAmount) || 0,
+        principalRemaining: Number(loanForm.totalLoanAmount) || 0,
+        interestRate: Number(loanForm.interestRate) || 0,
+        monthlyEmi: Number(loanForm.monthlyEmi) || 0,
+        startDate: loanForm.startDate,
+        tenureMonths: Number(loanForm.tenureMonths) || 0,
+        remainingMonths: computedLoanRemaining,
+      }),
+    [loanForm, computedLoanRemaining]
   );
 
   const computedEmiRemaining = useMemo(
@@ -235,11 +253,22 @@ export const LiabilityModals: React.FC<Props> = ({
   const submitLoan = async (e: React.FormEvent) => {
     e.preventDefault();
     const tenureMo = Number(loanForm.tenureMonths) || 12;
+    const totalAmt = Number(loanForm.totalLoanAmount) || 0;
     const remMo = computeRemainingMonths(loanForm.startDate, tenureMo, tenureMo);
+    const estPrincipal = computeLoanPrincipalRemaining({
+      totalLoanAmount: totalAmt,
+      principalRemaining: totalAmt,
+      interestRate: Number(loanForm.interestRate) || 0,
+      monthlyEmi: Number(loanForm.monthlyEmi) || 0,
+      startDate: loanForm.startDate,
+      tenureMonths: tenureMo,
+      remainingMonths: remMo,
+    });
     const payload: Omit<LoanItem, 'id'> = {
       name: loanForm.name.trim(),
       loanType: loanForm.loanType,
-      principalRemaining: Number(loanForm.principalRemaining) || 0,
+      totalLoanAmount: totalAmt,
+      principalRemaining: estPrincipal,
       interestRate: Number(loanForm.interestRate) || 0,
       monthlyEmi: Number(loanForm.monthlyEmi) || 0,
       startDate: loanForm.startDate,
@@ -540,14 +569,15 @@ export const LiabilityModals: React.FC<Props> = ({
                 />
               </label>
               <label>
-                Principal Remaining (₹)
+                Total Loan Amount (₹)
                 <input
                   required
                   type="number"
                   min="0"
-                  value={loanForm.principalRemaining}
+                  placeholder="Sanctioned loan amount"
+                  value={loanForm.totalLoanAmount}
                   onChange={(e) =>
-                    setLoanForm({ ...loanForm, principalRemaining: e.target.value })
+                    setLoanForm({ ...loanForm, totalLoanAmount: e.target.value })
                   }
                 />
               </label>
@@ -574,7 +604,8 @@ export const LiabilityModals: React.FC<Props> = ({
               </label>
             </div>
             <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
-              Auto-calculated remaining: {computedLoanRemaining} / {loanForm.tenureMonths || 0} months
+              Auto: {computedLoanRemaining} / {loanForm.tenureMonths || 0} mo left · Principal
+              Outstanding: {formatINR(computedLoanPrincipal)}
             </div>
             <div className="form-row-2">
               <label>

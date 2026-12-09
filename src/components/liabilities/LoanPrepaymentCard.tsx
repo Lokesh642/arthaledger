@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Calculator } from 'lucide-react';
-import { computeLoanPrepayment, formatINR } from '../../../shared/financeEngine';
+import {
+  computeLoanPrepayment,
+  computeLoanPrincipalRemaining,
+  formatINR,
+} from '../../../shared/financeEngine';
 import type { LoanItem } from '../../types/finance';
 
 interface Props {
@@ -9,7 +13,10 @@ interface Props {
 
 export const LoanPrepaymentCard: React.FC<Props> = ({ loans }) => {
   const activeLoans = useMemo(
-    () => loans.filter((l) => !l.deletedAt && l.principalRemaining > 0 && l.monthlyEmi > 0),
+    () =>
+      loans.filter(
+        (l) => !l.deletedAt && computeLoanPrincipalRemaining(l) > 0 && l.monthlyEmi > 0
+      ),
     [loans]
   );
 
@@ -69,7 +76,8 @@ export const LoanPrepaymentCard: React.FC<Props> = ({ loans }) => {
           </div>
           <div className="muted-xs tabular">
             Current EMI: {formatINR(selectedLoan.monthlyEmi)} · Principal:{' '}
-            {formatINR(selectedLoan.principalRemaining)} · Rate: {selectedLoan.interestRate}% p.a.
+            {formatINR(computeLoanPrincipalRemaining(selectedLoan))} · Rate:{' '}
+            {selectedLoan.interestRate}% p.a.
           </div>
         </div>
 

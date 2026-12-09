@@ -9,6 +9,7 @@ import {
   computeFinancialReport,
   computeFriendLedgerSummary,
   computeLoanPrepayment,
+  computeLoanPrincipalRemaining,
   computeMonthlyTrends,
   computeOtherExpensesSummary,
   computeRemainingMonths,
@@ -141,6 +142,19 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(computeRemainingMonths('2026-06', 24, 0, ref), 18);
     assert.equal(computeRemainingMonths('2024-01', 12, 5, ref), 0);
     assert.equal(computeRemainingMonths(undefined, undefined, 9, ref), 9);
+
+    const outstanding = computeLoanPrincipalRemaining(
+      {
+        totalLoanAmount: 100000,
+        interestRate: 12,
+        monthlyEmi: 4707,
+        startDate: '2026-06',
+        tenureMonths: 24,
+      },
+      ref
+    );
+    // After 6 months of payments on 1L at 12%, principal should drop cleanly below 80,000
+    assert.ok(outstanding > 75000 && outstanding < 80000);
   });
 
   it('summarizes bike maintenance, fuel, travel and trips expenses', () => {

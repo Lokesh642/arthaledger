@@ -35,6 +35,7 @@ export interface LoanItem extends SyncMetaFields {
   id: string;
   name: string;
   loanType: 'Home' | 'Car' | 'Personal' | 'Education' | 'Other';
+  totalLoanAmount?: number;
   principalRemaining: number;
   interestRate: number;
   monthlyEmi: number;

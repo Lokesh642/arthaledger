@@ -13,7 +13,12 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { computeRemainingMonths, formatINR, toMonthlyPremium } from '../../shared/financeEngine';
+import {
+  computeLoanPrincipalRemaining,
+  computeRemainingMonths,
+  formatINR,
+  toMonthlyPremium,
+} from '../../shared/financeEngine';
 import type {
   CollectionName,
   CreditCardBillItem,
@@ -474,6 +479,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                         loan.tenureMonths,
                         loan.remainingMonths
                       );
+                      const livePrincipal = computeLoanPrincipalRemaining(loan);
                       const totalTenure = loan.tenureMonths || remMo;
                       const paidMo = Math.max(0, totalTenure - remMo);
                       return (
@@ -489,7 +495,10 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             <strong>{formatINR(loan.monthlyEmi)}</strong>
                           </td>
                           <td data-label="Principal Left" className="tabular">
-                            {formatINR(loan.principalRemaining)}
+                            <strong>{formatINR(livePrincipal)}</strong>
+                            {loan.totalLoanAmount ? (
+                              <div className="muted-xs">of {formatINR(loan.totalLoanAmount)}</div>
+                            ) : null}
                           </td>
                           <td data-label="Interest Rate" className="tabular">
                             <span

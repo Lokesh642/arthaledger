@@ -58,6 +58,47 @@ export function computeRemainingMonths(startDate, tenureMonths, fallbackRemainin
 }
 
 /**
+ * Auto-calculate remaining principal outstanding using totalLoanAmount, startDate,
+ * tenureMonths, interestRate (% p.a.), and monthlyEmi via reducing-balance amortization.
+ * Falls back to loan.principalRemaining if totalLoanAmount/startDate/tenureMonths are omitted.
+ * @param {object} loan
+ * @param {Date} [refDate]
+ * @returns {number}
+ */
+export function computeLoanPrincipalRemaining(loan, refDate = new Date()) {
+  const totalPrincipal = Math.max(0, Number(loan?.totalLoanAmount) || 0);
+  const tenure = Number(loan?.tenureMonths) || 0;
+
+  if (totalPrincipal > 0 && loan?.startDate && tenure > 0) {
+    const rem = computeRemainingMonths(loan.startDate, tenure, loan.remainingMonths, refDate);
+    if (rem <= 0) return 0;
+    const elapsed = Math.max(0, tenure - rem);
+    if (elapsed === 0) return Math.round(totalPrincipal);
+
+    const annualRate = Math.max(0, Number(loan?.interestRate) || 0);
+    const r = annualRate / 100 / 12;
+    let emi = Math.max(0, Number(loan?.monthlyEmi) || 0);
+
+    if (emi <= 0) {
+      emi =
+        r > 0
+          ? (totalPrincipal * r * Math.pow(1 + r, tenure)) / (Math.pow(1 + r, tenure) - 1)
+          : totalPrincipal / tenure;
+    }
+
+    let bal = totalPrincipal;
+    for (let i = 0; i < elapsed; i += 1) {
+      const interest = bal * r;
+      bal = Math.max(0, bal + interest - emi);
+      if (bal <= 0) break;
+    }
+    return Math.round(bal);
+  }
+
+  return Math.max(0, Number(loan?.principalRemaining) || 0);
+}
+
+/**
  * Format INR cleanly using Indian numbering system (1,25,000).
  * @param {number} amount
  * @returns {string}
@@ -365,7 +406,7 @@ export function computeCreditUtilization(creditCardBills = []) {
  * @param {number} extraMonthly
  */
 export function computeLoanPrepayment(loan, extraMonthly = 0) {
-  const principal = Math.max(0, Number(loan?.principalRemaining) || 0);
+  const principal = computeLoanPrincipalRemaining(loan);
   const annualRate = Math.max(0, Number(loan?.interestRate) || 0);
   const monthlyEmi = Math.max(0, Number(loan?.monthlyEmi) || 0);
   const extra = Math.max(0, Number(extraMonthly) || 0);
@@ -684,7 +725,7 @@ export function computeFinancialReport(ledger, options = {}) {
   );
   const loansMonthly = activeLoans.reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
   const totalLoanPrincipal = activeLoans.reduce(
-    (s, l) => s + Math.max(0, Number(l.principalRemaining) || 0),
+    (s, l) => s + computeLoanPrincipalRemaining(l),
     0
   );
 
@@ -1040,18 +1081,19 @@ function generateSuggestions(ctx) {
 
   // 2. High-interest debt vs low-yield assets
   const expensiveLoans = ctx.loans
-    .filter((l) => (Number(l.interestRate) || 0) >= 11.5 && (Number(l.principalRemaining) || 0) > 0)
+    .filter((l) => (Number(l.interestRate) || 0) >= 11.5 && computeLoanPrincipalRemaining(l) > 0)
     .sort((a, b) => (Number(b.interestRate) || 0) - (Number(a.interestRate) || 0));
 
   if (expensiveLoans.length > 0) {
     const top = expensiveLoans[0];
-    const extraPrepay = Math.min(Math.round(ctx.monthlyIncome * 0.05) || 5000, Number(top.principalRemaining));
+    const topPrincipal = computeLoanPrincipalRemaining(top);
+    const extraPrepay = Math.min(Math.round(ctx.monthlyIncome * 0.05) || 5000, topPrincipal);
     tips.push({
       id: `high-interest-${top.id}`,
       priority: 'high',
       category: 'Debt Optimization',
       title: `Prioritize prepaying "${top.name}" (${top.interestRate}% p.a.)`,
-      detail: `At ${top.interestRate}% interest on ${formatINR(top.principalRemaining)} principal, this loan costs significantly more than typical FD/debt returns (~7%). Adding ${formatINR(extraPrepay)}/mo extra prepayment directly reduces principal and shortens tenure.`,
+      detail: `At ${top.interestRate}% interest on ${formatINR(topPrincipal)} principal, this loan costs significantly more than typical FD/debt returns (~7%). Adding ${formatINR(extraPrepay)}/mo extra prepayment directly reduces principal and shortens tenure.`,
       impactMonthly: Math.round((extraPrepay * (Number(top.interestRate) / 100)) / 12),
       actionLabel: 'Inspect Loans',
       targetTab: 'liabilities',
