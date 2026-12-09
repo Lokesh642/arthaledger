@@ -75,7 +75,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
             <h2>True Monthly Liability: {formatINR(liabilities.netMonthlyLiabilities)}/mo</h2>
             <p className="muted-sm">
               When a Gadget or Purchase EMI is billed inside your Credit Card statement,
-              ArthaLedger tracks its tenure separately while automatically subtracting the overlap so
+              Semmai tracks its tenure separately while automatically subtracting the overlap so
               nothing is double-counted.
             </p>
             {utilization?.overallUtilizationPct !== null && (

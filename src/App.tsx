@@ -381,8 +381,8 @@ export function App() {
             <Wallet size={20} />
           </div>
           <div>
-            <div className="brand-name">ArthaLedger</div>
-            <div className="brand-sub">v4 · Personal Finance OS</div>
+            <div className="brand-name">Semmai</div>
+            <div className="brand-sub">செம்மை · Personal Finance OS</div>
           </div>
         </div>
 
@@ -437,7 +437,7 @@ export function App() {
             <h1 className="page-title">
               {navItems.find((n) => n.id === activeTab)?.label}
             </h1>
-            <span className="mobile-user-sub">{userName} · ArthaLedger v4</span>
+            <span className="mobile-user-sub">{userName} · Semmai (செம்மை)</span>
           </div>
 
           <div className="topbar-actions">

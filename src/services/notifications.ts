@@ -32,7 +32,7 @@ export async function syncDueDateNotifications(
         return {
           id: 1000 + idx,
           title: `Upcoming ${due.kind}: ${due.title}`,
-          body: `${formatINR(due.amount)} due on ${due.dueDate}. Tap to review in ArthaLedger.`,
+          body: `${formatINR(due.amount)} due on ${due.dueDate}. Tap to review in Semmai.`,
           schedule: { at: trigger },
         };
       })

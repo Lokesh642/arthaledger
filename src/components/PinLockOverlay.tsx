@@ -43,7 +43,7 @@ export const PinLockOverlay: React.FC<Props> = ({ expectedHash, userName, onUnlo
           {error ? <Lock size={26} className="icon-rose" /> : <ShieldCheck size={26} className="icon-emerald" />}
         </div>
         <h2>Welcome back, {userName}</h2>
-        <p className="muted-sm">Enter your 4-digit ArthaLedger PIN</p>
+        <p className="muted-sm">Enter your 4-digit Semmai PIN</p>
 
         <div className={`pin-dots ${error ? 'shake' : ''}`}>
           {[0, 1, 2, 3].map((i) => (

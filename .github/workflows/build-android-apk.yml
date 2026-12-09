@@ -24,8 +24,9 @@ jobs:
         run: |
           mkdir -p "$HOME/.android"
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-            echo "Restored persistent keystore for consistent app updates."
+            echo "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > android/app/debug-signing.keystore
+            cp android/app/debug-signing.keystore "$HOME/.android/debug.keystore"
+            echo "Restored persistent keystore to android/app/debug-signing.keystore."
           else
             echo "Warning: ANDROID_DEBUG_KEYSTORE_B64 secret not set; using runner temporary keystore."
           fi
@@ -52,14 +53,17 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="4.${GITHUB_RUN_NUMBER}"
+          ./gradlew assembleDebug --no-daemon --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="5.${GITHUB_RUN_NUMBER}"
       - name: Print APK Signing SHA-1 for Google OAuth
         run: |
           echo "### Android APK SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
-          if [ -f "$HOME/.android/debug.keystore" ]; then
-            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android | grep -E "SHA1:|SHA256:" >> $GITHUB_STEP_SUMMARY || true
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | grep -E "SHA-1|SHA-256" >> $GITHUB_STEP_SUMMARY || true
+          elif [ -f "android/app/debug-signing.keystore" ]; then
+            keytool -list -v -keystore android/app/debug-signing.keystore -storepass android | grep -E "SHA1:|SHA256:" >> $GITHUB_STEP_SUMMARY || true
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ArthaLedger-Android-APK
+          name: Semmai-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
