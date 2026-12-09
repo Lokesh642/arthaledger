@@ -19,7 +19,6 @@ import {
   Upload,
   User,
   Users,
-  Wallet,
 } from 'lucide-react';
 import { api } from './api/client';
 import { AdvisorTab } from './components/AdvisorTab';
@@ -378,7 +377,7 @@ export function App() {
       <aside className="sidebar no-print">
         <div className="brand">
           <div className="brand-icon">
-            <Wallet size={20} />
+            <img src="./app-icon.png" alt="Semmai" className="brand-logo-img" />
           </div>
           <div>
             <div className="brand-name">Semmai</div>
