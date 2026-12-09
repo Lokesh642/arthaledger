@@ -160,6 +160,7 @@ interface CashflowBarProps {
   liabilities: number;
   sips: number;
   quickCommerce: number;
+  otherExpenses?: number;
   surplus: number;
 }
 
@@ -168,13 +169,15 @@ export const CashflowAllocationBar: React.FC<CashflowBarProps> = ({
   liabilities,
   sips,
   quickCommerce,
+  otherExpenses = 0,
   surplus,
 }) => {
-  const denom = Math.max(income, liabilities + sips + quickCommerce, 1);
+  const denom = Math.max(income, liabilities + sips + quickCommerce + otherExpenses, 1);
   const segs = [
     { label: 'Net Liabilities', value: liabilities, color: '#e11d48' },
-    { label: 'Investments / SIPs', value: sips, color: '#059669' },
+    { label: 'Bike, Fuel & Travel', value: otherExpenses, color: '#a855f7' },
     { label: 'Swiggy & Zepto', value: quickCommerce, color: '#f97316' },
+    { label: 'Investments / SIPs', value: sips, color: '#059669' },
     { label: 'Unallocated Surplus', value: Math.max(0, surplus), color: '#3b82f6' },
   ];
 

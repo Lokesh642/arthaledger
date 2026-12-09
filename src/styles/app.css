@@ -20,41 +20,50 @@
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
 }
 
-/* Theme Variants */
-[data-theme='jjk'] {
-  --bg: #070a15;
-  --surface: #0f1629;
-  --surface-soft: #151f38;
+/* Theme Variants (Naruto, One Piece, Attack on Titan, Death Note, Vinland Saga, Daylight) */
+[data-theme='naruto'] {
+  --bg: #070b17;
+  --surface: #0f172a;
+  --surface-soft: #17233d;
   --sidebar: #040710;
   --accent: #38bdf8;
-  --accent-secondary: #a855f7;
-}
-
-[data-theme='demonslayer'] {
-  --bg: #11090c;
-  --surface: #1b1014;
-  --surface-soft: #26161c;
-  --sidebar: #090507;
-  --accent: #fb7185;
   --accent-secondary: #fb923c;
 }
 
 [data-theme='onepiece'] {
   --bg: #061322;
   --surface: #0c1f35;
-  --surface-soft: #122a45;
+  --surface-soft: #132c48;
   --sidebar: #040c17;
   --accent: #facc15;
-  --accent-secondary: #34d399;
+  --accent-secondary: #f43f5e;
+}
+
+[data-theme='aot'] {
+  --bg: #0b1112;
+  --surface: #131d1f;
+  --surface-soft: #1b2a2d;
+  --sidebar: #060a0b;
+  --accent: #10b981;
+  --accent-secondary: #cbd5e1;
 }
 
 [data-theme='deathnote'] {
-  --bg: #08080a;
-  --surface: #121216;
-  --surface-soft: #1b1b21;
-  --sidebar: #040405;
+  --bg: #070709;
+  --surface: #111115;
+  --surface-soft: #1a1a21;
+  --sidebar: #030304;
   --accent: #ef4444;
-  --accent-secondary: #cbd5e1;
+  --accent-secondary: #e4e4e7;
+}
+
+[data-theme='vinland'] {
+  --bg: #081113;
+  --surface: #101f22;
+  --surface-soft: #172c30;
+  --sidebar: #04090a;
+  --accent: #2dd4bf;
+  --accent-secondary: #f59e0b;
 }
 
 [data-theme='daylight'] {
@@ -167,6 +176,44 @@ code {
   border-radius: 999px;
   opacity: 0;
   animation: sparkRise 8s linear infinite;
+}
+
+.anime-crest-watermark {
+  position: fixed;
+  right: -40px;
+  bottom: 40px;
+  width: 240px;
+  height: 240px;
+  opacity: 0.045;
+  pointer-events: none;
+  animation: crestSpin 48s linear infinite;
+}
+
+.anime-crest-svg {
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes crestSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.salary-benchmark-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.salary-bench-item {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
 }
 
 @keyframes auraFloat {
@@ -1657,6 +1704,7 @@ code {
   .kpi-grid,
   .tips-grid,
   .report-summary-strip,
+  .salary-benchmark-grid,
   .cashflow-legend-grid,
   .form-row-2,
   .form-row-3,
@@ -1737,14 +1785,14 @@ code {
   }
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     position: fixed;
     bottom: 0;
     left: 0;
     right: 0;
     background: var(--sidebar);
     border-top: 1px solid var(--border);
-    padding: 6px 4px calc(8px + env(safe-area-inset-bottom));
+    padding: 6px 2px calc(8px + env(safe-area-inset-bottom));
     z-index: 45;
     backdrop-filter: blur(12px);
   }
@@ -1752,13 +1800,13 @@ code {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
     border: 0;
     background: transparent;
     color: #94a3b8;
-    font-size: 0.65rem;
+    font-size: 0.6rem;
     font-weight: 500;
-    padding: 4px 2px;
+    padding: 4px 1px;
     cursor: pointer;
   }
   .mobile-nav-btn.active {

@@ -38,7 +38,12 @@ export const InvestmentsTab: React.FC<Props> = ({
   const { savingsAndInvestments, cashflow } = report;
   const [modal, setModal] = useState<null | 'savings' | 'investment'>(null);
 
-  const [incomeDraft, setIncomeDraft] = useState(String(ledger.profile.monthlyIncome));
+  const [salaryDraft, setSalaryDraft] = useState(
+    String(ledger.profile.monthlySalary ?? ledger.profile.monthlyIncome ?? 0)
+  );
+  const [otherIncDraft, setOtherIncDraft] = useState(
+    String(ledger.profile.otherMonthlyIncome ?? 0)
+  );
   const [goalDraft, setGoalDraft] = useState(String(ledger.profile.monthlySavingsGoal));
   const [runwayDraft, setRunwayDraft] = useState(String(ledger.profile.targetEmergencyMonths || 6));
 
@@ -61,8 +66,12 @@ export const InvestmentsTab: React.FC<Props> = ({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const sal = Number(salaryDraft) || 0;
+    const oth = Number(otherIncDraft) || 0;
     await onUpdateProfile({
-      monthlyIncome: Number(incomeDraft) || 0,
+      monthlySalary: sal,
+      otherMonthlyIncome: oth,
+      monthlyIncome: sal + oth,
       monthlySavingsGoal: Number(goalDraft) || 0,
       targetEmergencyMonths: Number(runwayDraft) || 6,
     });
@@ -118,16 +127,27 @@ export const InvestmentsTab: React.FC<Props> = ({
             </div>
           </div>
           <form onSubmit={handleSaveProfile} className="inline-profile-form">
-            <div className="form-row-3">
+            <div className="form-row-2">
               <label>
-                Monthly Income (₹)
+                Monthly Take-Home Salary (₹)
                 <input
                   type="number"
                   min="0"
-                  value={incomeDraft}
-                  onChange={(e) => setIncomeDraft(e.target.value)}
+                  value={salaryDraft}
+                  onChange={(e) => setSalaryDraft(e.target.value)}
                 />
               </label>
+              <label>
+                Other Monthly Income (₹)
+                <input
+                  type="number"
+                  min="0"
+                  value={otherIncDraft}
+                  onChange={(e) => setOtherIncDraft(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="form-row-2" style={{ marginTop: 10 }}>
               <label>
                 Monthly Savings Goal (₹)
                 <input

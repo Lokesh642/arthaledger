@@ -275,6 +275,97 @@ export function computeQuickCommerceSummary(orders = [], targetMonth) {
 }
 
 /**
+ * Summarize Bike Maintenance, Fuel, Travel, Trips and other lifestyle expenses.
+ * @param {Array} expenses
+ * @param {string} [targetMonth]
+ */
+export function computeOtherExpensesSummary(expenses = [], targetMonth) {
+  const active = targetMonth ? filterOrdersByMonth(expenses, targetMonth) : expenses;
+  let totalSpend = 0;
+  let bikeAndFuelTotal = 0;
+  let travelAndTripsTotal = 0;
+  const byCategory = {};
+
+  for (const exp of active) {
+    const amt = Math.max(0, Number(exp.amount) || 0);
+    const cat = exp.category || 'Shopping & Other';
+    totalSpend += amt;
+    byCategory[cat] = (byCategory[cat] || 0) + amt;
+
+    if (cat === 'Bike Maintenance' || cat === 'Fuel') {
+      bikeAndFuelTotal += amt;
+    } else if (cat === 'Travel & Commute' || cat === 'Trips & Holidays') {
+      travelAndTripsTotal += amt;
+    }
+  }
+
+  return {
+    totalSpend,
+    count: active.length,
+    bikeAndFuelTotal,
+    travelAndTripsTotal,
+    byCategory,
+  };
+}
+
+/**
+ * Summarize Give & Get Back money with friends, including per-friend netting.
+ * @param {Array} transactions
+ */
+export function computeFriendLedgerSummary(transactions = []) {
+  let totalToGetBack = 0;
+  let totalToGiveBack = 0;
+  let pendingCount = 0;
+  let settledCount = 0;
+  const friendMap = new Map();
+
+  for (const tx of transactions) {
+    if (tx.status === 'settled') {
+      settledCount += 1;
+      continue;
+    }
+    pendingCount += 1;
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    const rawName = String(tx.friendName || 'Friend').trim() || 'Friend';
+    const key = rawName.toLowerCase();
+
+    if (!friendMap.has(key)) {
+      friendMap.set(key, {
+        friendName: rawName,
+        toGetBack: 0,
+        toGiveBack: 0,
+        netBalance: 0,
+        pendingCount: 0,
+      });
+    }
+    const row = friendMap.get(key);
+    row.pendingCount += 1;
+
+    if (tx.direction === 'owe') {
+      totalToGiveBack += amt;
+      row.toGiveBack += amt;
+    } else {
+      totalToGetBack += amt;
+      row.toGetBack += amt;
+    }
+    row.netBalance = row.toGetBack - row.toGiveBack;
+  }
+
+  const byFriend = Array.from(friendMap.values()).sort(
+    (a, b) => Math.abs(b.netBalance) - Math.abs(a.netBalance)
+  );
+
+  return {
+    totalToGetBack,
+    totalToGiveBack,
+    netFriendBalance: totalToGetBack - totalToGiveBack,
+    pendingCount,
+    settledCount,
+    byFriend,
+  };
+}
+
+/**
  * Full financial report, stability score (0-100), and tailored suggestions/tips.
  * @param {object} ledger
  * @param {object} [options]
@@ -289,13 +380,20 @@ export function computeFinancialReport(ledger, options = {}) {
   const savingsAccounts = ledger?.savingsAccounts || [];
   const investments = ledger?.investments || [];
   const quickCommerceOrders = ledger?.quickCommerceOrders || [];
+  const otherExpensesList = ledger?.otherExpenses || [];
+  const friendTransactions = ledger?.friendTransactions || [];
 
-  const monthlyIncome = Math.max(0, Number(profile.monthlyIncome) || 0);
+  const monthlySalary = Math.max(0, Number(profile.monthlySalary) || 0);
+  const otherMonthlyIncome = Math.max(0, Number(profile.otherMonthlyIncome) || 0);
+  const salaryTotal = monthlySalary + otherMonthlyIncome;
+  const monthlyIncome = salaryTotal > 0 ? salaryTotal : Math.max(0, Number(profile.monthlyIncome) || 0);
+  const effectiveSalary = monthlySalary > 0 ? monthlySalary : monthlyIncome;
+  const salaryCreditDay = Number(profile.salaryCreditDay) || 1;
 
-  // Determine active month for quick commerce (either passed, or latest month in data, or current YYYY-MM)
+  // Determine active month for expenses (either passed, or latest month in data, or current YYYY-MM)
   let activeMonth = options.month;
   if (!activeMonth) {
-    const months = quickCommerceOrders
+    const months = [...quickCommerceOrders, ...otherExpensesList]
       .map((o) => String(o.date || '').slice(0, 7))
       .filter((m) => /^\d{4}-\d{2}$/.test(m))
       .sort();
@@ -378,13 +476,21 @@ export function computeFinancialReport(ledger, options = {}) {
     assetAllocation[cat] = (assetAllocation[cat] || 0) + Math.max(0, Number(inv.currentValue) || 0);
   }
 
-  // 3. Swiggy & Zepto
+  // 3. Swiggy & Zepto + Other Expenses + Friend Give/Get Back
   const quickCommerce = computeQuickCommerceSummary(quickCommerceOrders, activeMonth);
+  const otherExpenses = computeOtherExpensesSummary(otherExpensesList, activeMonth);
+  const friends = computeFriendLedgerSummary(friendTransactions);
 
-  // 4. Cashflow & Ratios
-  const totalCommittedOutflow = netMonthlyLiabilities + totalMonthlySip + quickCommerce.totalSpend;
+  // 4. Cashflow & Salary Ratios
+  const totalLivingAndFoodSpend = quickCommerce.totalSpend + otherExpenses.totalSpend;
+  const totalCommittedOutflow =
+    netMonthlyLiabilities + totalMonthlySip + totalLivingAndFoodSpend;
   const unallocatedMonthlySurplus = monthlyIncome - totalCommittedOutflow;
   const dtiRatio = monthlyIncome > 0 ? (netMonthlyLiabilities / monthlyIncome) * 100 : 0;
+  const salaryDaysForDebt =
+    monthlyIncome > 0 ? Math.min(30, (netMonthlyLiabilities / monthlyIncome) * 30) : 0;
+  const livingExpensesPctOfIncome =
+    monthlyIncome > 0 ? (totalLivingAndFoodSpend / monthlyIncome) * 100 : 0;
   const investmentRate = monthlyIncome > 0 ? (totalMonthlySip / monthlyIncome) * 100 : 0;
   const effectiveMonthlySavings =
     totalMonthlySip + Math.max(0, monthlySavingsContribution) + Math.max(0, unallocatedMonthlySurplus);
@@ -400,11 +506,12 @@ export function computeFinancialReport(ledger, options = {}) {
   const emergencyRunwayMonths =
     netMonthlyLiabilities > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
 
-  // Net worth snapshot
-  const totalAssets = totalLiquidSavings + totalPortfolioValue;
+  // Net worth snapshot (includes net receivable/payable with friends)
+  const totalAssets = totalLiquidSavings + totalPortfolioValue + friends.totalToGetBack;
   const totalDebtBalance =
     totalLoanPrincipal +
     ccBillsUnpaid +
+    friends.totalToGiveBack +
     activeProductEmis.reduce(
       (s, e) =>
         s +
@@ -444,13 +551,13 @@ export function computeFinancialReport(ledger, options = {}) {
   else if (emergencyRunwayMonths >= 1) emergencyScore = 5;
   else emergencyScore = 1;
 
-  // Pillar D: Quick-Commerce & Discretionary Control (max 15 pts) — ideal <= 4% of income
+  // Pillar D: Variable Expenses & Delivery Control (max 15 pts) — ideal <= 12% of salary
   let lifestyleScore = 15;
   if (monthlyIncome > 0) {
-    if (quickCommerceIncomePct <= 3) lifestyleScore = 15;
-    else if (quickCommerceIncomePct <= 5) lifestyleScore = 12;
-    else if (quickCommerceIncomePct <= 8) lifestyleScore = 8;
-    else if (quickCommerceIncomePct <= 12) lifestyleScore = 4;
+    if (livingExpensesPctOfIncome <= 8) lifestyleScore = 15;
+    else if (livingExpensesPctOfIncome <= 14) lifestyleScore = 12;
+    else if (livingExpensesPctOfIncome <= 22) lifestyleScore = 8;
+    else if (livingExpensesPctOfIncome <= 30) lifestyleScore = 4;
     else lifestyleScore = 1;
   }
 
@@ -499,6 +606,10 @@ export function computeFinancialReport(ledger, options = {}) {
     totalPortfolioValue,
     quickCommerce,
     quickCommerceIncomePct,
+    otherExpenses,
+    friends,
+    livingExpensesPctOfIncome,
+    salaryDaysForDebt,
     unallocatedMonthlySurplus,
     activeMonth,
   });
@@ -507,7 +618,10 @@ export function computeFinancialReport(ledger, options = {}) {
     activeMonth,
     profile: {
       userName,
+      monthlySalary: effectiveSalary,
+      otherMonthlyIncome,
       monthlyIncome,
+      salaryCreditDay,
       totalLiquidSavings,
       monthlySavingsGoal: Number(profile.monthlySavingsGoal) || 0,
       targetEmergencyMonths: Number(profile.targetEmergencyMonths) || 6,
@@ -537,15 +651,23 @@ export function computeFinancialReport(ledger, options = {}) {
       assetAllocation,
     },
     quickCommerce,
+    otherExpenses,
+    friends,
     cashflow: {
+      monthlySalary: effectiveSalary,
+      otherMonthlyIncome,
       monthlyIncome,
       netMonthlyLiabilities,
       totalMonthlySip,
       quickCommerceSpend: quickCommerce.totalSpend,
+      otherExpensesSpend: otherExpenses.totalSpend,
+      totalLivingAndFoodSpend,
       totalCommittedOutflow,
       unallocatedMonthlySurplus,
       effectiveMonthlySavings,
       dtiRatio,
+      salaryDaysForDebt,
+      livingExpensesPctOfIncome,
       investmentRate,
       savingsAndInvestmentRate,
       quickCommerceIncomePct,
@@ -558,10 +680,10 @@ export function computeFinancialReport(ledger, options = {}) {
       score: stabilityScore,
       band: stabilityBand,
       pillars: [
-        { key: 'dti', label: 'Liability Load (DTI)', score: dtiScore, max: 25, metric: `${dtiRatio.toFixed(1)}% of income` },
-        { key: 'invest', label: 'Savings & SIP Rate', score: investScore, max: 25, metric: `${savingsAndInvestmentRate.toFixed(1)}% of income` },
+        { key: 'dti', label: 'Liability Load (DTI)', score: dtiScore, max: 25, metric: `${dtiRatio.toFixed(1)}% of salary` },
+        { key: 'invest', label: 'Savings & SIP Rate', score: investScore, max: 25, metric: `${savingsAndInvestmentRate.toFixed(1)}% of salary` },
         { key: 'emergency', label: 'Emergency Runway', score: emergencyScore, max: 20, metric: `${emergencyRunwayMonths.toFixed(1)} months` },
-        { key: 'lifestyle', label: 'Swiggy & Zepto Control', score: lifestyleScore, max: 15, metric: `${quickCommerceIncomePct.toFixed(1)}% of income` },
+        { key: 'lifestyle', label: 'Expenses & Delivery', score: lifestyleScore, max: 15, metric: `${livingExpensesPctOfIncome.toFixed(1)}% of salary` },
         { key: 'protection', label: 'Insurance & Debt Quality', score: protectionScore, max: 15, metric: `${hasHealthInsurance ? 'Health ✓' : 'No Health'} · ${hasTermLife ? 'Term ✓' : 'No Term'}` },
       ],
     },
@@ -671,7 +793,7 @@ function generateSuggestions(ctx) {
         detail: `You placed ${ctx.quickCommerce.orderCount} orders averaging ${formatINR(ctx.quickCommerce.averageOrderValue)} (${qcPct.toFixed(1)}% of income; ${ctx.quickCommerce.impulseCount} snacks/late-night orders totaling ${formatINR(ctx.quickCommerce.impulseTotal)}). Cutting non-grocery delivery orders by 35% saves ${formatINR(cutTarget)}/mo — invested in a 12% SIP, that compounds to ~${formatINR(fv10Yr)} in 10 years.`,
         impactMonthly: cutTarget,
         actionLabel: 'Analyze Orders',
-        targetTab: 'quickcommerce',
+        targetTab: 'expenses',
       });
     } else {
       tips.push({
@@ -682,7 +804,7 @@ function generateSuggestions(ctx) {
         detail: `${ctx.quickCommerce.orderCount} orders totaling ${formatINR(ctx.quickCommerce.totalSpend)} in ${ctx.activeMonth}. Batching Zepto grocery carts once a week can still save ~${formatINR(ctx.quickCommerce.feesTotal)}/mo in delivery & handling fees.`,
         impactMonthly: Math.round(ctx.quickCommerce.feesTotal),
         actionLabel: 'View Breakdown',
-        targetTab: 'quickcommerce',
+        targetTab: 'expenses',
       });
     }
   }
@@ -762,7 +884,71 @@ function generateSuggestions(ctx) {
     });
   }
 
-  // 8. Unallocated surplus tip
+  // 8. Bike Maintenance, Fuel, Travel & Trips analysis
+  if (ctx.otherExpenses && ctx.otherExpenses.totalSpend > 0) {
+    const vehicleAndTravel =
+      ctx.otherExpenses.bikeAndFuelTotal + ctx.otherExpenses.travelAndTripsTotal;
+    const pct = ctx.monthlyIncome > 0 ? (vehicleAndTravel / ctx.monthlyIncome) * 100 : 0;
+    if (pct >= 7) {
+      const monthlySinking = Math.round(vehicleAndTravel * 0.6);
+      tips.push({
+        id: 'bike-travel-budget',
+        priority: pct >= 12 ? 'high' : 'medium',
+        category: 'Bike, Fuel & Travel',
+        title: `${ctx.userName}, Bike/Fuel & Trips took ${formatINR(vehicleAndTravel)} (${pct.toFixed(1)}% of salary)`,
+        detail: `Bike & Fuel (${formatINR(ctx.otherExpenses.bikeAndFuelTotal)}) plus Travel & Trips (${formatINR(ctx.otherExpenses.travelAndTripsTotal)}) added up this month. Keep a dedicated ${formatINR(monthlySinking)}/mo Ride & Travel pocket so servicing or weekend trips never spill onto your credit card.`,
+        impactMonthly: Math.round(vehicleAndTravel * 0.15),
+        actionLabel: 'Inspect Expenses',
+        targetTab: 'expenses',
+      });
+    }
+  }
+
+  // 9. Friend Give & Get Back reminders
+  if (ctx.friends && ctx.friends.totalToGetBack >= 2000) {
+    const topFriend = ctx.friends.byFriend.find((f) => f.netBalance > 0);
+    const topHint = topFriend
+      ? ` (largest: ${topFriend.friendName} owes ${formatINR(topFriend.netBalance)})`
+      : '';
+    tips.push({
+      id: 'friends-receivable',
+      priority: ctx.friends.totalToGetBack >= 10000 ? 'high' : 'medium',
+      category: 'Friend Ledger',
+      title: `Collect ${formatINR(ctx.friends.totalToGetBack)} pending from friends${topHint}`,
+      detail: `You have ${ctx.friends.pendingCount} pending friend entries (net balance ${ctx.friends.netFriendBalance >= 0 ? '+' : ''}${formatINR(ctx.friends.netFriendBalance)}). Settling receivables directly boosts your liquid emergency cash.`,
+      impactMonthly: 0,
+      actionLabel: 'Open Friend Ledger',
+      targetTab: 'friends',
+    });
+  }
+
+  if (ctx.friends && ctx.friends.totalToGiveBack > 0) {
+    tips.push({
+      id: 'friends-payable',
+      priority: 'info',
+      category: 'Friend Ledger',
+      title: `Remember ${formatINR(ctx.friends.totalToGiveBack)} to give back to friends`,
+      detail: `Set aside ${formatINR(ctx.friends.totalToGiveBack)} from this month's surplus so friend dues stay zero before next salary credit.`,
+      impactMonthly: 0,
+      actionLabel: 'Settle Dues',
+      targetTab: 'friends',
+    });
+  }
+
+  // 10. Salary Work-Days Insight & Unallocated surplus tip
+  if (ctx.monthlyIncome > 0 && ctx.salaryDaysForDebt >= 11) {
+    tips.push({
+      id: 'salary-debt-days',
+      priority: 'info',
+      category: 'Salary Analysis',
+      title: `${ctx.salaryDaysForDebt.toFixed(1)} days of your monthly salary go to liabilities`,
+      detail: `Out of 30 days, your net liabilities (${formatINR(ctx.netMonthlyLiabilities)}/mo) consume ${ctx.salaryDaysForDebt.toFixed(1)} days of salary. As your Gadget EMIs finish, redirect their freed EMI into SIPs to shrink debt days below 9.`,
+      impactMonthly: 0,
+      actionLabel: 'View Salary Split',
+      targetTab: 'overview',
+    });
+  }
+
   if (ctx.unallocatedMonthlySurplus > 5000) {
     tips.push({
       id: 'deploy-surplus',

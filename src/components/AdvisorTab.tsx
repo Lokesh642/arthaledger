@@ -110,13 +110,20 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
 
         <div className="report-summary-strip">
           <div className="rs-item">
-            <span>Monthly Income</span>
+            <span>Monthly Salary + Income</span>
             <strong className="tabular">{formatINR(cashflow.monthlyIncome)}</strong>
           </div>
           <div className="rs-item">
-            <span>True Liabilities (DTI)</span>
+            <span>True Liabilities ({cashflow.salaryDaysForDebt.toFixed(1)}d salary)</span>
             <strong className="tabular">
               {formatINR(liabilities.netMonthlyLiabilities)} ({cashflow.dtiRatio.toFixed(1)}%)
+            </strong>
+          </div>
+          <div className="rs-item">
+            <span>Bike, Fuel, Travel &amp; Food</span>
+            <strong className="tabular">
+              {formatINR(cashflow.totalLivingAndFoodSpend)} (
+              {cashflow.livingExpensesPctOfIncome.toFixed(1)}%)
             </strong>
           </div>
           <div className="rs-item">
@@ -124,13 +131,10 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             <strong className="tabular">{cashflow.savingsAndInvestmentRate.toFixed(1)}%</strong>
           </div>
           <div className="rs-item">
-            <span>Emergency Runway</span>
-            <strong className="tabular">{cashflow.emergencyRunwayMonths.toFixed(1)} months</strong>
-          </div>
-          <div className="rs-item">
-            <span>Swiggy & Zepto</span>
+            <span>Friends Net (Get − Give)</span>
             <strong className="tabular">
-              {formatINR(quickCommerce.totalSpend)} ({cashflow.quickCommerceIncomePct.toFixed(1)}%)
+              {report.friends.netFriendBalance >= 0 ? '+' : ''}
+              {formatINR(report.friends.netFriendBalance)}
             </strong>
           </div>
         </div>

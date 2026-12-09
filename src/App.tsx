@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  Bike,
   Cloud,
   CreditCard,
   Download,
@@ -12,17 +13,18 @@ import {
   TrendingUp,
   Upload,
   User,
-  Utensils,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { api } from './api/client';
 import { AdvisorTab } from './components/AdvisorTab';
 import { ANIME_THEMES, AnimeAuraBackdrop, type AnimeThemeId } from './components/AnimeSystem';
+import { ExpensesTab } from './components/ExpensesTab';
+import { FriendsTab } from './components/FriendsTab';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
 import { InvestmentsTab } from './components/InvestmentsTab';
 import { LiabilitiesTab } from './components/LiabilitiesTab';
 import { OverviewTab } from './components/OverviewTab';
-import { QuickCommerceTab } from './components/QuickCommerceTab';
 import {
   getDriveAuthState,
   getDriveConfig,
@@ -45,9 +47,10 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [incomeModalOpen, setIncomeModalOpen] = useState(false);
-  const [incomeInput, setIncomeInput] = useState('');
+  const [salaryInput, setSalaryInput] = useState('');
+  const [otherIncomeInput, setOtherIncomeInput] = useState('0');
   const [nameInput, setNameInput] = useState('Loki');
-  const [themeInput, setThemeInput] = useState<AnimeThemeId>('jjk');
+  const [themeInput, setThemeInput] = useState<AnimeThemeId>('naruto');
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [driveConnected, setDriveConnected] = useState(() => Boolean(getDriveAuthState()));
   const [syncingDrive, setSyncingDrive] = useState(false);
@@ -59,15 +62,22 @@ export function App() {
     setTimeout(() => setToast(null), 3200);
   };
 
+  const syncProfileDrafts = (l: Ledger) => {
+    setSalaryInput(String(l.profile.monthlySalary ?? l.profile.monthlyIncome ?? 0));
+    setOtherIncomeInput(String(l.profile.otherMonthlyIncome ?? 0));
+    setNameInput(l.profile.userName || 'Loki');
+    const theme = l.profile.animeTheme;
+    const valid = ANIME_THEMES.some((t) => t.id === theme) ? (theme as AnimeThemeId) : 'naruto';
+    setThemeInput(valid);
+  };
+
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
       const data = await api.getLedger();
       setLedger(data.ledger);
       setReport(data.report);
-      setIncomeInput(String(data.ledger.profile.monthlyIncome || 0));
-      setNameInput(data.ledger.profile.userName || 'Loki');
-      setThemeInput((data.ledger.profile.animeTheme as AnimeThemeId) || 'jjk');
+      syncProfileDrafts(data.ledger);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load financial data');
@@ -154,7 +164,7 @@ export function App() {
     const res = await api.resetLedger(mode);
     setLedger(res.ledger);
     setReport(res.report);
-    setIncomeInput(String(res.ledger.profile.monthlyIncome || 0));
+    syncProfileDrafts(res.ledger);
     scheduleAutoSync(res.ledger);
     showToast(mode === 'empty' ? 'Cleared ledger — ready for your data' : 'Loaded sample data');
   };
@@ -209,27 +219,39 @@ export function App() {
 
   if (!ledger || !report) return null;
 
-  const activeTheme: AnimeThemeId = (ledger.profile.animeTheme as AnimeThemeId) || 'jjk';
+  const rawTheme = ledger.profile.animeTheme;
+  const activeTheme: AnimeThemeId = ANIME_THEMES.some((t) => t.id === rawTheme)
+    ? (rawTheme as AnimeThemeId)
+    : 'naruto';
   const userName = ledger.profile.userName || 'Loki';
 
-  const navItems: Array<{ id: ActiveTab; label: string; icon: React.ReactNode; badge?: string }> = [
-    { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={18} /> },
+  const navItems: Array<{ id: ActiveTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: string }> = [
+    { id: 'overview', label: 'Overview', shortLabel: 'Home', icon: <LayoutDashboard size={18} /> },
     {
       id: 'liabilities',
       label: 'Liabilities & EMIs',
+      shortLabel: 'Debts',
       icon: <CreditCard size={18} />,
       badge:
         report.liabilities.deduplicatedOverlapTotal > 0
-          ? `−₹${Math.round(report.liabilities.deduplicatedOverlapTotal / 1000)}k dedup`
+          ? `−₹${Math.round(report.liabilities.deduplicatedOverlapTotal / 1000)}k`
           : undefined,
     },
-    { id: 'investments', label: 'Savings & Investments', icon: <TrendingUp size={18} /> },
-    { id: 'quickcommerce', label: 'Swiggy & Zepto', icon: <Utensils size={18} /> },
+    { id: 'expenses', label: 'Expenses & Delivery', shortLabel: 'Spend', icon: <Bike size={18} /> },
+    {
+      id: 'friends',
+      label: 'Friends (Give & Get)',
+      shortLabel: 'Friends',
+      icon: <Users size={18} />,
+      badge: report.friends.pendingCount > 0 ? `${report.friends.pendingCount}` : undefined,
+    },
+    { id: 'investments', label: 'Salary & Wealth', shortLabel: 'Wealth', icon: <TrendingUp size={18} /> },
     {
       id: 'advisor',
-      label: 'Stability Report & Tips',
+      label: 'Stability Report',
+      shortLabel: 'Report',
       icon: <Sparkles size={18} />,
-      badge: `${report.stability.score}/100`,
+      badge: `${report.stability.score}`,
     },
   ];
 
@@ -325,13 +347,11 @@ export function App() {
             <button
               className="btn-outline-sm"
               onClick={() => {
-                setIncomeInput(String(ledger.profile.monthlyIncome || 0));
-                setNameInput(ledger.profile.userName || 'Loki');
-                setThemeInput((ledger.profile.animeTheme as AnimeThemeId) || 'jjk');
+                syncProfileDrafts(ledger);
                 setIncomeModalOpen(true);
               }}
             >
-              <User size={14} /> {userName} · ₹{(ledger.profile.monthlyIncome || 0).toLocaleString('en-IN')}
+              <User size={14} /> {userName} · ₹{report.cashflow.monthlyIncome.toLocaleString('en-IN')}
             </button>
           </div>
         </header>
@@ -343,13 +363,31 @@ export function App() {
               report={report}
               onNavigate={setActiveTab}
               onQuickEditIncome={() => {
-                setIncomeInput(String(ledger.profile.monthlyIncome || 0));
+                syncProfileDrafts(ledger);
                 setIncomeModalOpen(true);
               }}
             />
           )}
           {activeTab === 'liabilities' && (
             <LiabilitiesTab
+              ledger={ledger}
+              report={report}
+              onAdd={handleAdd}
+              onUpdate={handleUpdate}
+              onDelete={handleDelete}
+            />
+          )}
+          {activeTab === 'expenses' && (
+            <ExpensesTab
+              ledger={ledger}
+              report={report}
+              onAdd={handleAdd}
+              onBulkAddQc={handleBulkAddQc}
+              onDelete={handleDelete}
+            />
+          )}
+          {activeTab === 'friends' && (
+            <FriendsTab
               ledger={ledger}
               report={report}
               onAdd={handleAdd}
@@ -366,36 +404,31 @@ export function App() {
               onDelete={handleDelete}
             />
           )}
-          {activeTab === 'quickcommerce' && (
-            <QuickCommerceTab
-              ledger={ledger}
-              report={report}
-              onAdd={handleAdd}
-              onBulkAdd={handleBulkAddQc}
-              onDelete={handleDelete}
-            />
-          )}
           {activeTab === 'advisor' && <AdvisorTab report={report} onNavigate={setActiveTab} />}
         </main>
       </div>
 
-      {/* Quick Profile, Income & Anime Theme Modal */}
+      {/* Quick Profile, Salary & Anime Theme Modal */}
       {incomeModalOpen && (
         <div className="modal-backdrop" onClick={() => setIncomeModalOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <form
               className="modal-form"
               onSubmit={async (e) => {
                 e.preventDefault();
+                const sal = Number(salaryInput) || 0;
+                const oth = Number(otherIncomeInput) || 0;
                 await handleUpdateProfile({
                   userName: nameInput.trim() || 'Loki',
                   animeTheme: themeInput,
-                  monthlyIncome: Number(incomeInput) || 0,
+                  monthlySalary: sal,
+                  otherMonthlyIncome: oth,
+                  monthlyIncome: sal + oth,
                 });
                 setIncomeModalOpen(false);
               }}
             >
-              <h3>Profile, Income &amp; Anime Theme</h3>
+              <h3>Profile, Salary &amp; Anime Theme</h3>
               <label>
                 Your Name
                 <input
@@ -405,16 +438,27 @@ export function App() {
                   onChange={(e) => setNameInput(e.target.value)}
                 />
               </label>
-              <label>
-                Net Monthly Take-Home Income (₹)
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={incomeInput}
-                  onChange={(e) => setIncomeInput(e.target.value)}
-                />
-              </label>
+              <div className="form-row-2">
+                <label>
+                  Monthly Take-Home Salary (₹)
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={salaryInput}
+                    onChange={(e) => setSalaryInput(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Other Income (₹)
+                  <input
+                    type="number"
+                    min="0"
+                    value={otherIncomeInput}
+                    onChange={(e) => setOtherIncomeInput(e.target.value)}
+                  />
+                </label>
+              </div>
               <div className="theme-picker-block">
                 <span className="theme-picker-label">
                   <Palette size={14} /> Anime Visual Aura
@@ -467,7 +511,7 @@ export function App() {
           const res = await api.replaceLedger(nextLedger, false);
           setLedger(res.ledger);
           setReport(res.report);
-          setIncomeInput(String(res.ledger.profile.monthlyIncome || 0));
+          syncProfileDrafts(res.ledger);
           setDriveConnected(Boolean(getDriveAuthState()));
           showToast(message);
         }}
@@ -482,17 +526,7 @@ export function App() {
             onClick={() => setActiveTab(item.id)}
           >
             {item.icon}
-            <span>
-              {item.id === 'liabilities'
-                ? 'Liabilities'
-                : item.id === 'investments'
-                ? 'Savings'
-                : item.id === 'quickcommerce'
-                ? 'Swiggy/Zepto'
-                : item.id === 'advisor'
-                ? 'Report'
-                : 'Overview'}
-            </span>
+            <span>{item.shortLabel}</span>
           </button>
         ))}
       </nav>

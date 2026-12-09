@@ -2,9 +2,14 @@ import type { FinancialReport } from '../../shared/financeEngine';
 
 export type { FinancialReport };
 
+export type AnimeThemeId = 'naruto' | 'onepiece' | 'aot' | 'deathnote' | 'vinland' | 'daylight';
+
 export interface UserProfile {
   userName?: string;
-  animeTheme?: 'jjk' | 'demonslayer' | 'onepiece' | 'deathnote' | 'daylight';
+  animeTheme?: AnimeThemeId;
+  monthlySalary?: number;
+  otherMonthlyIncome?: number;
+  salaryCreditDay?: number;
   monthlyIncome: number;
   liquidSavings: number;
   monthlySavingsGoal: number;
@@ -110,6 +115,33 @@ export interface QuickCommerceOrderItem {
   isLateNight: boolean;
 }
 
+export interface OtherExpenseItem {
+  id: string;
+  title: string;
+  category:
+    | 'Bike Maintenance'
+    | 'Fuel'
+    | 'Travel & Commute'
+    | 'Trips & Holidays'
+    | 'Utilities & Bills'
+    | 'Shopping & Other';
+  amount: number;
+  date: string;
+  notes?: string;
+}
+
+export interface FriendLedgerItem {
+  id: string;
+  friendName: string;
+  direction: 'give' | 'owe'; // 'give' = you paid/lent -> Get Back; 'owe' = you owe friend -> Give Back
+  amount: number;
+  reason: string;
+  date: string;
+  dueDate?: string;
+  status: 'pending' | 'settled';
+  settledDate?: string;
+}
+
 export interface Ledger {
   meta?: {
     isSampleData?: boolean;
@@ -124,6 +156,8 @@ export interface Ledger {
   savingsAccounts: SavingsAccountItem[];
   investments: InvestmentItem[];
   quickCommerceOrders: QuickCommerceOrderItem[];
+  otherExpenses?: OtherExpenseItem[];
+  friendTransactions?: FriendLedgerItem[];
 }
 
 export type CollectionName =
@@ -134,6 +168,14 @@ export type CollectionName =
   | 'premiums'
   | 'savingsAccounts'
   | 'investments'
-  | 'quickCommerceOrders';
+  | 'quickCommerceOrders'
+  | 'otherExpenses'
+  | 'friendTransactions';
 
-export type ActiveTab = 'overview' | 'liabilities' | 'investments' | 'quickcommerce' | 'advisor';
+export type ActiveTab =
+  | 'overview'
+  | 'liabilities'
+  | 'expenses'
+  | 'friends'
+  | 'investments'
+  | 'advisor';

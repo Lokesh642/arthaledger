@@ -52,6 +52,31 @@ export interface QuickCommerceSummary {
   byCategory: Record<string, number>;
 }
 
+export interface OtherExpensesSummary {
+  totalSpend: number;
+  count: number;
+  bikeAndFuelTotal: number;
+  travelAndTripsTotal: number;
+  byCategory: Record<string, number>;
+}
+
+export interface FriendBalanceRow {
+  friendName: string;
+  toGetBack: number;
+  toGiveBack: number;
+  netBalance: number; // positive => friend owes you; negative => you owe friend
+  pendingCount: number;
+}
+
+export interface FriendLedgerSummary {
+  totalToGetBack: number;
+  totalToGiveBack: number;
+  netFriendBalance: number;
+  pendingCount: number;
+  settledCount: number;
+  byFriend: FriendBalanceRow[];
+}
+
 export interface SuggestionItem {
   id: string;
   priority: 'high' | 'medium' | 'info';
@@ -60,14 +85,17 @@ export interface SuggestionItem {
   detail: string;
   impactMonthly: number;
   actionLabel: string;
-  targetTab: 'overview' | 'liabilities' | 'investments' | 'quickcommerce' | 'advisor';
+  targetTab: 'overview' | 'liabilities' | 'expenses' | 'friends' | 'investments' | 'advisor';
 }
 
 export interface FinancialReport {
   activeMonth: string;
   profile: {
     userName: string;
+    monthlySalary: number;
+    otherMonthlyIncome: number;
     monthlyIncome: number;
+    salaryCreditDay: number;
     totalLiquidSavings: number;
     monthlySavingsGoal: number;
     targetEmergencyMonths: number;
@@ -97,15 +125,23 @@ export interface FinancialReport {
     assetAllocation: Record<string, number>;
   };
   quickCommerce: QuickCommerceSummary;
+  otherExpenses: OtherExpensesSummary;
+  friends: FriendLedgerSummary;
   cashflow: {
+    monthlySalary: number;
+    otherMonthlyIncome: number;
     monthlyIncome: number;
     netMonthlyLiabilities: number;
     totalMonthlySip: number;
     quickCommerceSpend: number;
+    otherExpensesSpend: number;
+    totalLivingAndFoodSpend: number;
     totalCommittedOutflow: number;
     unallocatedMonthlySurplus: number;
     effectiveMonthlySavings: number;
     dtiRatio: number;
+    salaryDaysForDebt: number;
+    livingExpensesPctOfIncome: number;
     investmentRate: number;
     savingsAndInvestmentRate: number;
     quickCommerceIncomePct: number;
@@ -142,6 +178,8 @@ export function toMonthlyPremium(
 export function formatINR(amount: number): string;
 export function computeDeduplication(productEmis: any[], creditCardBills: any[]): DeduplicationResult;
 export function computeQuickCommerceSummary(orders: any[], targetMonth?: string): QuickCommerceSummary;
+export function computeOtherExpensesSummary(expenses: any[], targetMonth?: string): OtherExpensesSummary;
+export function computeFriendLedgerSummary(transactions: any[]): FriendLedgerSummary;
 export function computeFinancialReport(ledger: any, options?: { month?: string }): FinancialReport;
 export function parseQuickCommerceText(rawText: string): Array<{
   platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto';

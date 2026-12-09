@@ -6,6 +6,8 @@ import fs from 'node:fs/promises';
 import {
   computeDeduplication,
   computeFinancialReport,
+  computeFriendLedgerSummary,
+  computeOtherExpensesSummary,
   computeRemainingMonths,
   parseQuickCommerceText,
   toMonthlyPremium,
@@ -135,6 +137,35 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(computeRemainingMonths(undefined, undefined, 9, ref), 9);
   });
 
+  it('summarizes bike maintenance, fuel, travel and trips expenses', () => {
+    const res = computeOtherExpensesSummary(
+      [
+        { title: 'Service', category: 'Bike Maintenance', amount: 2500, date: '2026-12-03' },
+        { title: 'Petrol', category: 'Fuel', amount: 1500, date: '2026-12-05' },
+        { title: 'Trip', category: 'Trips & Holidays', amount: 5000, date: '2026-12-07' },
+        { title: 'Old Trip', category: 'Trips & Holidays', amount: 8000, date: '2026-11-10' },
+      ],
+      '2026-12'
+    );
+    assert.equal(res.totalSpend, 9000);
+    assert.equal(res.bikeAndFuelTotal, 4000);
+    assert.equal(res.travelAndTripsTotal, 5000);
+    assert.equal(res.count, 3);
+  });
+
+  it('nets give and get back balances per friend and ignores settled entries', () => {
+    const res = computeFriendLedgerSummary([
+      { friendName: 'Arjun', direction: 'give', amount: 3000, status: 'pending' },
+      { friendName: 'arjun', direction: 'owe', amount: 850, status: 'pending' },
+      { friendName: 'Karthik', direction: 'give', amount: 1200, status: 'settled' },
+    ]);
+    assert.equal(res.totalToGetBack, 3000);
+    assert.equal(res.totalToGiveBack, 850);
+    assert.equal(res.netFriendBalance, 2150);
+    assert.equal(res.byFriend.length, 1);
+    assert.equal(res.byFriend[0].netBalance, 2150);
+  });
+
   it('computes full financial stability report and personalized suggestions', () => {
     const sample = createSampleLedger();
     sample.profile.userName = 'Loki';
@@ -143,6 +174,9 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(report.profile.userName, 'Loki');
     assert.equal(report.liabilities.deduplicatedOverlapTotal, 8250);
     assert.ok(report.liabilities.netMonthlyLiabilities < report.liabilities.grossMonthlyLiabilities);
+    assert.ok(report.cashflow.salaryDaysForDebt > 0);
+    assert.equal(report.otherExpenses.totalSpend, 10350);
+    assert.equal(report.friends.netFriendBalance, 4850);
     assert.ok(report.stability.score >= 0 && report.stability.score <= 100);
     assert.ok(report.suggestions.length >= 3);
     assert.ok(report.suggestions.some((s) => s.title.includes('Loki')));

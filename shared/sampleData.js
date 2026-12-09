@@ -6,7 +6,10 @@ export function createSampleLedger() {
     },
     profile: {
       userName: 'Loki',
-      animeTheme: 'jjk',
+      animeTheme: 'naruto',
+      monthlySalary: 115000,
+      otherMonthlyIncome: 10000,
+      salaryCreditDay: 1,
       monthlyIncome: 125000,
       liquidSavings: 245000,
       monthlySavingsGoal: 30000,
@@ -279,6 +282,63 @@ export function createSampleLedger() {
         isLateNight: true,
       },
     ],
+    otherExpenses: [
+      {
+        id: 'exp-1',
+        title: 'Bike Periodic Service & Chain Lube',
+        category: 'Bike Maintenance',
+        amount: 2850,
+        date: '2026-12-03',
+        notes: 'Engine oil + brake pads check',
+      },
+      {
+        id: 'exp-2',
+        title: 'Shell Petrol Full Tank (x2)',
+        category: 'Fuel',
+        amount: 2100,
+        date: '2026-12-06',
+        notes: 'Daily office commute & weekend ride',
+      },
+      {
+        id: 'exp-3',
+        title: 'Chikmagalur Weekend Bike Trip',
+        category: 'Trips & Holidays',
+        amount: 5400,
+        date: '2026-12-07',
+        notes: 'Homestay + toll + highway meals',
+      },
+    ],
+    friendTransactions: [
+      {
+        id: 'fr-1',
+        friendName: 'Arjun',
+        direction: 'give',
+        amount: 3200,
+        reason: 'Chikmagalur homestay booking split',
+        date: '2026-12-07',
+        dueDate: '2026-12-15',
+        status: 'pending',
+      },
+      {
+        id: 'fr-2',
+        friendName: 'Arjun',
+        direction: 'owe',
+        amount: 850,
+        reason: 'Arjun paid for highway breakfast',
+        date: '2026-12-08',
+        status: 'pending',
+      },
+      {
+        id: 'fr-3',
+        friendName: 'Karthik',
+        direction: 'give',
+        amount: 2500,
+        reason: 'Movie + dinner UPI transfer',
+        date: '2026-12-04',
+        dueDate: '2026-12-12',
+        status: 'pending',
+      },
+    ],
   };
 }
 
@@ -290,7 +350,10 @@ export function createEmptyLedger() {
     },
     profile: {
       userName: 'Loki',
-      animeTheme: 'jjk',
+      animeTheme: 'naruto',
+      monthlySalary: 0,
+      otherMonthlyIncome: 0,
+      salaryCreditDay: 1,
       monthlyIncome: 0,
       liquidSavings: 0,
       monthlySavingsGoal: 0,
@@ -304,5 +367,7 @@ export function createEmptyLedger() {
     savingsAccounts: [],
     investments: [],
     quickCommerceOrders: [],
+    otherExpenses: [],
+    friendTransactions: [],
   };
 }

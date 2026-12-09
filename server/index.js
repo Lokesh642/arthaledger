@@ -21,6 +21,8 @@ const VALID_COLLECTIONS = new Set([
   'savingsAccounts',
   'investments',
   'quickCommerceOrders',
+  'otherExpenses',
+  'friendTransactions',
 ]);
 
 async function ensureDataFile(dataFile = DATA_FILE) {

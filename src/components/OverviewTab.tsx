@@ -28,8 +28,16 @@ export const OverviewTab: React.FC<Props> = ({
   onNavigate,
   onQuickEditIncome,
 }) => {
-  const { cashflow, liabilities, savingsAndInvestments, quickCommerce, stability, suggestions } =
-    report;
+  const {
+    cashflow,
+    liabilities,
+    savingsAndInvestments,
+    quickCommerce,
+    otherExpenses,
+    friends,
+    stability,
+    suggestions,
+  } = report;
   const userName = report.profile.userName || 'Loki';
   const animeRank = getAnimeRank(stability.score, userName);
 
@@ -46,6 +54,15 @@ export const OverviewTab: React.FC<Props> = ({
   ];
 
   const topSuggestions = suggestions.slice(0, 3);
+  const salaryTotal = cashflow.monthlyIncome;
+  const fixedPct = salaryTotal > 0 ? (liabilities.netMonthlyLiabilities / salaryTotal) * 100 : 0;
+  const wantsPct = salaryTotal > 0 ? (cashflow.totalLivingAndFoodSpend / salaryTotal) * 100 : 0;
+  const wealthPct =
+    salaryTotal > 0
+      ? ((savingsAndInvestments.totalMonthlySip + Math.max(0, cashflow.unallocatedMonthlySurplus)) /
+          salaryTotal) *
+        100
+      : 0;
 
   return (
     <div className="tab-stack">
@@ -119,15 +136,90 @@ export const OverviewTab: React.FC<Props> = ({
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Swiggy & Zepto ({report.activeMonth})</span>
+            <span>Expenses ({report.activeMonth})</span>
             <Utensils size={17} className="icon-orange" />
           </div>
-          <div className="kpi-value tabular">{formatINR(quickCommerce.totalSpend)}</div>
+          <div className="kpi-value tabular">{formatINR(cashflow.totalLivingAndFoodSpend)}</div>
           <div className="kpi-sub">
-            {quickCommerce.orderCount} orders · {cashflow.quickCommerceIncomePct.toFixed(1)}% of income
+            Bike/Travel {formatINR(otherExpenses.totalSpend)} · Food {formatINR(quickCommerce.totalSpend)}
           </div>
         </div>
       </div>
+
+      {/* Salary vs Liabilities & Expenses Analysis Card */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>{userName}&apos;s Salary Analysis (50 / 30 / 20 Benchmark)</h2>
+            <p className="muted-sm">
+              Salary {formatINR(cashflow.monthlySalary)}
+              {cashflow.otherMonthlyIncome > 0
+                ? ` + Other ${formatINR(cashflow.otherMonthlyIncome)}`
+                : ''}{' '}
+              = <strong>{formatINR(cashflow.monthlyIncome)}/mo</strong>{' '}
+              <button className="link-btn" onClick={onQuickEditIncome}>
+                (Edit Salary)
+              </button>{' '}
+              · <strong>{cashflow.salaryDaysForDebt.toFixed(1)} days</strong> of salary pay fixed
+              liabilities
+            </p>
+          </div>
+          <button className="btn-ghost-sm" onClick={() => onNavigate('friends')}>
+            Friends Net: {friends.netFriendBalance >= 0 ? '+' : ''}
+            {formatINR(friends.netFriendBalance)} <ArrowRight size={14} />
+          </button>
+        </div>
+
+        <div className="salary-benchmark-grid">
+          <div className="salary-bench-item">
+            <div className="pillar-labels">
+              <span>Liabilities &amp; EMIs (Target ≤ 50%)</span>
+              <strong className="tabular">{fixedPct.toFixed(1)}%</strong>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{
+                  width: `${Math.min(100, fixedPct)}%`,
+                  backgroundColor: fixedPct <= 45 ? '#059669' : '#e11d48',
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="salary-bench-item">
+            <div className="pillar-labels">
+              <span>Bike, Fuel, Travel &amp; Food (Target ≤ 30%)</span>
+              <strong className="tabular">{wantsPct.toFixed(1)}%</strong>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{
+                  width: `${Math.min(100, wantsPct)}%`,
+                  backgroundColor: wantsPct <= 25 ? '#38bdf8' : '#f97316',
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="salary-bench-item">
+            <div className="pillar-labels">
+              <span>SIPs &amp; Salary Surplus (Target ≥ 20%)</span>
+              <strong className="tabular">{wealthPct.toFixed(1)}%</strong>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{
+                  width: `${Math.min(100, Math.max(0, wealthPct))}%`,
+                  backgroundColor: wealthPct >= 20 ? '#10b981' : '#f59e0b',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Main Two-Column Executive Row */}
       <div className="two-col-grid">
@@ -233,6 +325,7 @@ export const OverviewTab: React.FC<Props> = ({
           liabilities={liabilities.netMonthlyLiabilities}
           sips={savingsAndInvestments.totalMonthlySip}
           quickCommerce={quickCommerce.totalSpend}
+          otherExpenses={otherExpenses.totalSpend}
           surplus={cashflow.unallocatedMonthlySurplus}
         />
       </section>

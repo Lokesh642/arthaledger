@@ -23,7 +23,11 @@ export function readLocalLedger(): Ledger {
     if (raw) {
       const parsed = JSON.parse(raw) as Ledger;
       if (parsed && parsed.profile) {
-        return parsed;
+        return {
+          ...parsed,
+          otherExpenses: parsed.otherExpenses || [],
+          friendTransactions: parsed.friendTransactions || [],
+        };
       }
     }
   } catch {
