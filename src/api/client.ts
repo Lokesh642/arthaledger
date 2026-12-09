@@ -1,0 +1,39 @@
+import { localLedgerStore } from '../services/localLedgerStore';
+import type { CollectionName, FinancialReport, Ledger, QuickCommerceOrderItem, UserProfile } from '../types/finance';
+
+export interface LedgerResponse {
+  ledger: Ledger;
+  report: FinancialReport;
+}
+
+export const api = {
+  getLedger: async (month?: string): Promise<LedgerResponse> =>
+    localLedgerStore.getLedger(month),
+
+  replaceLedger: async (ledger: Ledger, stampUpdated = false): Promise<LedgerResponse> =>
+    localLedgerStore.replaceLedger(ledger, stampUpdated),
+
+  updateProfile: async (profile: Partial<UserProfile>): Promise<LedgerResponse> =>
+    localLedgerStore.updateProfile(profile),
+
+  addItem: async <T extends object>(collection: CollectionName, item: T) =>
+    localLedgerStore.addItem(collection, item),
+
+  updateItem: async <T extends object>(collection: CollectionName, id: string, patch: Partial<T>) =>
+    localLedgerStore.updateItem(collection, id, patch),
+
+  deleteItem: async (collection: CollectionName, id: string): Promise<LedgerResponse> =>
+    localLedgerStore.deleteItem(collection, id),
+
+  parseQuickCommerce: async (text: string) =>
+    localLedgerStore.parseQuickCommerce(text),
+
+  bulkAddQuickCommerce: async (items: Array<Omit<QuickCommerceOrderItem, 'id'>>): Promise<LedgerResponse> =>
+    localLedgerStore.bulkAddQuickCommerce(items),
+
+  resetLedger: async (mode: 'sample' | 'empty'): Promise<LedgerResponse> =>
+    localLedgerStore.resetLedger(mode),
+
+  importLedger: async (ledger: Ledger): Promise<LedgerResponse> =>
+    localLedgerStore.importLedger(ledger),
+};

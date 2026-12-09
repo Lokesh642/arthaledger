@@ -1,0 +1,262 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  CreditCard,
+  ShieldCheck,
+  Sparkles,
+  TrendingUp,
+  Utensils,
+  Wallet,
+} from 'lucide-react';
+import { formatINR } from '../../shared/financeEngine';
+import type { ActiveTab, FinancialReport, Ledger } from '../types/finance';
+import { CashflowAllocationBar, DonutBreakdown, StabilityGauge } from './Charts';
+
+interface Props {
+  ledger: Ledger;
+  report: FinancialReport;
+  onNavigate: (tab: ActiveTab) => void;
+  onQuickEditIncome: () => void;
+}
+
+export const OverviewTab: React.FC<Props> = ({
+  ledger,
+  report,
+  onNavigate,
+  onQuickEditIncome,
+}) => {
+  const { cashflow, liabilities, savingsAndInvestments, quickCommerce, stability, suggestions } =
+    report;
+
+  const liabilitySlices = [
+    { label: 'Loans', value: liabilities.loansMonthly, color: '#6366f1' },
+    {
+      label: 'CC Bills (Non-EMI Spend)',
+      value: Math.max(0, liabilities.ccBillsTotal - liabilities.deduplicatedOverlapTotal),
+      color: '#ec4899',
+    },
+    { label: 'Product EMIs (All Active)', value: liabilities.productEmisMonthly, color: '#f59e0b' },
+    { label: 'Rent', value: liabilities.rentMonthly, color: '#0ea5e9' },
+    { label: 'Insurance Premiums (Mo.)', value: liabilities.premiumsMonthly, color: '#14b8a6' },
+  ];
+
+  const topSuggestions = suggestions.slice(0, 3);
+
+  return (
+    <div className="tab-stack">
+      {/* Top KPI Grid */}
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Net Worth Snapshot</span>
+            <Wallet size={17} className="icon-emerald" />
+          </div>
+          <div className="kpi-value tabular">{formatINR(cashflow.netWorth)}</div>
+          <div className="kpi-sub">
+            Assets {formatINR(cashflow.totalAssets)} · Debt {formatINR(cashflow.totalDebtBalance)}
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>True Monthly Liabilities</span>
+            <CreditCard size={17} className="icon-rose" />
+          </div>
+          <div className="kpi-value tabular">{formatINR(liabilities.netMonthlyLiabilities)}</div>
+          <div className="kpi-sub">
+            {liabilities.deduplicatedOverlapTotal > 0 ? (
+              <span className="pill-good">
+                <CheckCircle2 size={12} /> Deduplicated {formatINR(liabilities.deduplicatedOverlapTotal)} CC EMI overlap
+              </span>
+            ) : (
+              <span>{cashflow.dtiRatio.toFixed(1)}% of monthly income</span>
+            )}
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Investments & Savings</span>
+            <TrendingUp size={17} className="icon-indigo" />
+          </div>
+          <div className="kpi-value tabular">
+            {formatINR(savingsAndInvestments.totalPortfolioValue + savingsAndInvestments.totalLiquidSavings)}
+          </div>
+          <div className="kpi-sub">
+            SIP {formatINR(savingsAndInvestments.totalMonthlySip)}/mo · Emergency{' '}
+            {cashflow.emergencyRunwayMonths.toFixed(1)} mo
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Swiggy & Zepto ({report.activeMonth})</span>
+            <Utensils size={17} className="icon-orange" />
+          </div>
+          <div className="kpi-value tabular">{formatINR(quickCommerce.totalSpend)}</div>
+          <div className="kpi-sub">
+            {quickCommerce.orderCount} orders · {cashflow.quickCommerceIncomePct.toFixed(1)}% of income
+          </div>
+        </div>
+      </div>
+
+      {/* Main Two-Column Executive Row */}
+      <div className="two-col-grid">
+        {/* Stability Score & Pillars */}
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Financial Stability Score</h2>
+              <p className="muted-sm">
+                Weighted health across debt load, savings rate, emergency buffer & spending
+              </p>
+            </div>
+            <button className="btn-ghost-sm" onClick={() => onNavigate('advisor')}>
+              Open Simulator <ArrowRight size={14} />
+            </button>
+          </div>
+
+          <div className="stability-overview-body">
+            <StabilityGauge score={stability.score} band={stability.band} />
+            <div className="pillar-list">
+              {stability.pillars.map((p) => {
+                const pct = (p.score / p.max) * 100;
+                return (
+                  <div key={p.key} className="pillar-row">
+                    <div className="pillar-labels">
+                      <span>{p.label}</span>
+                      <span className="tabular muted-sm">
+                        {p.metric} · <strong>{p.score}/{p.max}</strong>
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${pct}%`,
+                          backgroundColor: pct >= 75 ? '#059669' : pct >= 50 ? '#d97706' : '#e11d48',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Smart Deduplication & Liabilities Breakdown */}
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Monthly Liability Composition</h2>
+              <p className="muted-sm">
+                Gross {formatINR(liabilities.grossMonthlyLiabilities)} −{' '}
+                {formatINR(liabilities.deduplicatedOverlapTotal)} CC/EMI overlap ={' '}
+                <strong>{formatINR(liabilities.netMonthlyLiabilities)}</strong>
+              </p>
+            </div>
+            <button className="btn-ghost-sm" onClick={() => onNavigate('liabilities')}>
+              Manage <ArrowRight size={14} />
+            </button>
+          </div>
+
+          <DonutBreakdown
+            slices={liabilitySlices}
+            centerLabel="True Outflow"
+            centerValue={formatINR(liabilities.netMonthlyLiabilities)}
+          />
+
+          {liabilities.deduplication.potentialOverlaps.length > 0 && (
+            <div className="inline-alert warning">
+              <AlertTriangle size={16} />
+              <span>
+                {liabilities.deduplication.potentialOverlaps.length} potential EMI/Card bill overlap
+                detected.{' '}
+                <button className="link-btn" onClick={() => onNavigate('liabilities')}>
+                  Review now
+                </button>
+              </span>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Cashflow Allocation Bar */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Monthly Income Allocation</h2>
+            <p className="muted-sm">
+              Monthly take-home income: <strong>{formatINR(cashflow.monthlyIncome)}</strong>{' '}
+              <button className="link-btn" onClick={onQuickEditIncome}>
+                (Update income)
+              </button>
+            </p>
+          </div>
+          <span className="pill-neutral tabular">
+            Unallocated Surplus: {formatINR(cashflow.unallocatedMonthlySurplus)}/mo
+          </span>
+        </div>
+
+        <CashflowAllocationBar
+          income={cashflow.monthlyIncome}
+          liabilities={liabilities.netMonthlyLiabilities}
+          sips={savingsAndInvestments.totalMonthlySip}
+          quickCommerce={quickCommerce.totalSpend}
+          surplus={cashflow.unallocatedMonthlySurplus}
+        />
+      </section>
+
+      {/* Top Personalized Tips from Report */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <Sparkles size={18} className="icon-emerald" />
+            <div>
+              <h2>Top Actionable Suggestions from Your Report</h2>
+              <p className="muted-sm">
+                Tailored to your {ledger.loans.length} loans, {ledger.productEmis.length} product EMIs,{' '}
+                {ledger.investments.length} investments & {quickCommerce.orderCount} Swiggy/Zepto orders
+              </p>
+            </div>
+          </div>
+          <button className="btn-primary-sm" onClick={() => onNavigate('advisor')}>
+            View Full Report & Tips ({suggestions.length})
+          </button>
+        </div>
+
+        <div className="tips-grid">
+          {topSuggestions.map((tip) => (
+            <div key={tip.id} className={`tip-card priority-${tip.priority}`}>
+              <div className="tip-top">
+                <span className={`priority-tag ${tip.priority}`}>
+                  {tip.priority === 'high' ? 'High Priority' : tip.priority === 'medium' ? 'Optimize' : 'Insight'}
+                </span>
+                <span className="tip-cat">{tip.category}</span>
+              </div>
+              <h3>{tip.title}</h3>
+              <p>{tip.detail}</p>
+              <div className="tip-footer">
+                {tip.impactMonthly > 0 ? (
+                  <span className="impact-badge tabular">
+                    Potential impact: {formatINR(tip.impactMonthly)}/mo
+                  </span>
+                ) : (
+                  <span className="muted-sm">
+                    <ShieldCheck size={13} style={{ verticalAlign: 'middle' }} /> Stability check
+                  </span>
+                )}
+                <button className="btn-ghost-sm" onClick={() => onNavigate(tip.targetTab)}>
+                  {tip.actionLabel} <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};

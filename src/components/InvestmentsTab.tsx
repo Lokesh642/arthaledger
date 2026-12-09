@@ -1,0 +1,509 @@
+import React, { useState } from 'react';
+import { PiggyBank, Plus, Trash2, TrendingUp } from 'lucide-react';
+import { formatINR } from '../../shared/financeEngine';
+import type {
+  CollectionName,
+  FinancialReport,
+  InvestmentItem,
+  Ledger,
+  SavingsAccountItem,
+  UserProfile,
+} from '../types/finance';
+import { DonutBreakdown } from './Charts';
+
+interface Props {
+  ledger: Ledger;
+  report: FinancialReport;
+  onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onAdd: <T extends object>(collection: CollectionName, item: T) => Promise<void>;
+  onDelete: (collection: CollectionName, id: string) => Promise<void>;
+}
+
+const ALLOC_COLORS: Record<string, string> = {
+  'Mutual Funds / SIP': '#059669',
+  'Stocks / Equity': '#6366f1',
+  'FD / RD': '#0ea5e9',
+  'PPF / EPF / NPS': '#14b8a6',
+  'Gold / SGB': '#f59e0b',
+  Other: '#64748b',
+};
+
+export const InvestmentsTab: React.FC<Props> = ({
+  ledger,
+  report,
+  onUpdateProfile,
+  onAdd,
+  onDelete,
+}) => {
+  const { savingsAndInvestments, cashflow } = report;
+  const [modal, setModal] = useState<null | 'savings' | 'investment'>(null);
+
+  const [incomeDraft, setIncomeDraft] = useState(String(ledger.profile.monthlyIncome));
+  const [goalDraft, setGoalDraft] = useState(String(ledger.profile.monthlySavingsGoal));
+  const [runwayDraft, setRunwayDraft] = useState(String(ledger.profile.targetEmergencyMonths || 6));
+
+  const [savForm, setSavForm] = useState({
+    accountName: '',
+    bucketType: 'Emergency Fund' as SavingsAccountItem['bucketType'],
+    balance: '',
+    monthlyContribution: '',
+    interestRate: '6.5',
+  });
+
+  const [invForm, setInvForm] = useState({
+    name: '',
+    category: 'Mutual Funds / SIP' as InvestmentItem['category'],
+    investedAmount: '',
+    currentValue: '',
+    monthlySip: '',
+    expectedAnnualReturn: '12',
+  });
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onUpdateProfile({
+      monthlyIncome: Number(incomeDraft) || 0,
+      monthlySavingsGoal: Number(goalDraft) || 0,
+      targetEmergencyMonths: Number(runwayDraft) || 6,
+    });
+  };
+
+  const handleAddSavings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onAdd<Omit<SavingsAccountItem, 'id'>>('savingsAccounts', {
+      accountName: savForm.accountName.trim(),
+      bucketType: savForm.bucketType,
+      balance: Number(savForm.balance) || 0,
+      monthlyContribution: Number(savForm.monthlyContribution) || 0,
+      interestRate: Number(savForm.interestRate) || 0,
+    });
+    setModal(null);
+    setSavForm({ ...savForm, accountName: '', balance: '', monthlyContribution: '' });
+  };
+
+  const handleAddInvestment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onAdd<Omit<InvestmentItem, 'id'>>('investments', {
+      name: invForm.name.trim(),
+      category: invForm.category,
+      investedAmount: Number(invForm.investedAmount) || 0,
+      currentValue: Number(invForm.currentValue) || 0,
+      monthlySip: Number(invForm.monthlySip) || 0,
+      expectedAnnualReturn: Number(invForm.expectedAnnualReturn) || 0,
+    });
+    setModal(null);
+    setInvForm({ ...invForm, name: '', investedAmount: '', currentValue: '', monthlySip: '' });
+  };
+
+  const allocSlices = Object.entries(savingsAndInvestments.assetAllocation).map(
+    ([label, value]) => ({
+      label,
+      value,
+      color: ALLOC_COLORS[label] || '#64748b',
+    })
+  );
+
+  const targetRunway = ledger.profile.targetEmergencyMonths || 6;
+  const runwayPct = Math.min(100, (cashflow.emergencyRunwayMonths / targetRunway) * 100);
+
+  return (
+    <div className="tab-stack">
+      {/* Income & Savings Goals + Portfolio KPIs */}
+      <div className="two-col-grid">
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Income & Emergency Buffer Targets</h2>
+              <p className="muted-sm">Used to calculate DTI, savings rate & stability score</p>
+            </div>
+          </div>
+          <form onSubmit={handleSaveProfile} className="inline-profile-form">
+            <div className="form-row-3">
+              <label>
+                Monthly Income (₹)
+                <input
+                  type="number"
+                  min="0"
+                  value={incomeDraft}
+                  onChange={(e) => setIncomeDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Monthly Savings Goal (₹)
+                <input
+                  type="number"
+                  min="0"
+                  value={goalDraft}
+                  onChange={(e) => setGoalDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Target Runway (Months)
+                <input
+                  type="number"
+                  min="1"
+                  max="24"
+                  value={runwayDraft}
+                  onChange={(e) => setRunwayDraft(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="runway-box">
+              <div className="pillar-labels">
+                <span>Emergency Fund Coverage</span>
+                <strong className="tabular">
+                  {cashflow.emergencyRunwayMonths.toFixed(1)} / {targetRunway} months (
+                  {formatINR(savingsAndInvestments.totalLiquidSavings)})
+                </strong>
+              </div>
+              <div className="progress-track">
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${runwayPct}%`,
+                    backgroundColor: runwayPct >= 100 ? '#059669' : runwayPct >= 50 ? '#d97706' : '#e11d48',
+                  }}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+              <button type="submit" className="btn-primary-sm">
+                Save Targets
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Investment Asset Allocation</h2>
+              <p className="muted-sm">
+                Gain:{' '}
+                <strong className={savingsAndInvestments.portfolioGain >= 0 ? 'text-emerald' : 'text-rose'}>
+                  {savingsAndInvestments.portfolioGain >= 0 ? '+' : ''}
+                  {formatINR(savingsAndInvestments.portfolioGain)} (
+                  {savingsAndInvestments.portfolioGainPct.toFixed(1)}%)
+                </strong>{' '}
+                · Monthly SIP {formatINR(savingsAndInvestments.totalMonthlySip)}
+              </p>
+            </div>
+          </div>
+          <DonutBreakdown
+            slices={allocSlices}
+            centerLabel="Portfolio Value"
+            centerValue={formatINR(savingsAndInvestments.totalPortfolioValue)}
+          />
+        </section>
+      </div>
+
+      {/* Liquid Savings Accounts */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <PiggyBank size={18} className="icon-emerald" />
+            <div>
+              <h3>Liquid Savings & Emergency Accounts</h3>
+              <p className="muted-sm">
+                Total liquid cash: <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong>{' '}
+                · Monthly contribution: {formatINR(savingsAndInvestments.monthlySavingsContribution)}/mo
+              </p>
+            </div>
+          </div>
+          <button className="btn-primary-sm" onClick={() => setModal('savings')}>
+            <Plus size={14} /> Add Savings Account
+          </button>
+        </div>
+
+        {ledger.savingsAccounts.length === 0 ? (
+          <p className="empty-state">No savings accounts added yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Account / Bucket</th>
+                  <th>Type</th>
+                  <th>Current Balance</th>
+                  <th>Monthly Addition</th>
+                  <th>Interest</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledger.savingsAccounts.map((acc) => (
+                  <tr key={acc.id}>
+                    <td>
+                      <strong>{acc.accountName}</strong>
+                    </td>
+                    <td>
+                      <span className="pill-neutral">{acc.bucketType}</span>
+                    </td>
+                    <td className="tabular">
+                      <strong>{formatINR(acc.balance)}</strong>
+                    </td>
+                    <td className="tabular">{formatINR(acc.monthlyContribution)}/mo</td>
+                    <td className="tabular">{acc.interestRate}% p.a.</td>
+                    <td>
+                      <button
+                        className="icon-btn-danger"
+                        onClick={() => onDelete('savingsAccounts', acc.id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Investments Portfolio */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <TrendingUp size={18} className="icon-indigo" />
+            <div>
+              <h3>Investments & SIP Portfolio</h3>
+              <p className="muted-sm">
+                Invested {formatINR(savingsAndInvestments.totalInvested)} → Current{' '}
+                <strong>{formatINR(savingsAndInvestments.totalPortfolioValue)}</strong>
+              </p>
+            </div>
+          </div>
+          <button className="btn-primary-sm" onClick={() => setModal('investment')}>
+            <Plus size={14} /> Add Investment
+          </button>
+        </div>
+
+        {ledger.investments.length === 0 ? (
+          <p className="empty-state">No investments added yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Asset / Fund</th>
+                  <th>Category</th>
+                  <th>Invested</th>
+                  <th>Current Value</th>
+                  <th>Unrealized P&L</th>
+                  <th>Monthly SIP</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledger.investments.map((inv) => {
+                  const pnl = inv.currentValue - inv.investedAmount;
+                  const pnlPct = inv.investedAmount > 0 ? (pnl / inv.investedAmount) * 100 : 0;
+                  return (
+                    <tr key={inv.id}>
+                      <td>
+                        <strong>{inv.name}</strong>
+                        <div className="muted-xs">Est. {inv.expectedAnnualReturn}% p.a.</div>
+                      </td>
+                      <td>
+                        <span className="pill-neutral">{inv.category}</span>
+                      </td>
+                      <td className="tabular">{formatINR(inv.investedAmount)}</td>
+                      <td className="tabular">
+                        <strong>{formatINR(inv.currentValue)}</strong>
+                      </td>
+                      <td className="tabular">
+                        <span className={pnl >= 0 ? 'text-emerald' : 'text-rose'}>
+                          {pnl >= 0 ? '+' : ''}
+                          {formatINR(pnl)} ({pnlPct.toFixed(1)}%)
+                        </span>
+                      </td>
+                      <td className="tabular">{formatINR(inv.monthlySip)}/mo</td>
+                      <td>
+                        <button
+                          className="icon-btn-danger"
+                          onClick={() => onDelete('investments', inv.id)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {modal && (
+        <div className="modal-backdrop" onClick={() => setModal(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            {modal === 'savings' && (
+              <form onSubmit={handleAddSavings} className="modal-form">
+                <h3>Add Savings / Emergency Bucket</h3>
+                <div className="form-row-2">
+                  <label>
+                    Account Name
+                    <input
+                      required
+                      placeholder="e.g., ICICI Savings / Liquid Fund"
+                      value={savForm.accountName}
+                      onChange={(e) => setSavForm({ ...savForm, accountName: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Bucket Type
+                    <select
+                      value={savForm.bucketType}
+                      onChange={(e) =>
+                        setSavForm({
+                          ...savForm,
+                          bucketType: e.target.value as SavingsAccountItem['bucketType'],
+                        })
+                      }
+                    >
+                      <option value="Emergency Fund">Emergency Fund</option>
+                      <option value="Bank Savings">Bank Savings</option>
+                      <option value="Goal Savings">Goal Savings</option>
+                      <option value="Cash">Cash</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="form-row-3">
+                  <label>
+                    Current Balance (₹)
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      value={savForm.balance}
+                      onChange={(e) => setSavForm({ ...savForm, balance: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Monthly Addition (₹)
+                    <input
+                      type="number"
+                      min="0"
+                      value={savForm.monthlyContribution}
+                      onChange={(e) =>
+                        setSavForm({ ...savForm, monthlyContribution: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Interest (% p.a.)
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={savForm.interestRate}
+                      onChange={(e) => setSavForm({ ...savForm, interestRate: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn-ghost" onClick={() => setModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    Save Account
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {modal === 'investment' && (
+              <form onSubmit={handleAddInvestment} className="modal-form">
+                <h3>Add Investment</h3>
+                <div className="form-row-2">
+                  <label>
+                    Asset / Fund Name
+                    <input
+                      required
+                      placeholder="e.g., Nifty Next 50 / HDFC FD"
+                      value={invForm.name}
+                      onChange={(e) => setInvForm({ ...invForm, name: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Category
+                    <select
+                      value={invForm.category}
+                      onChange={(e) =>
+                        setInvForm({
+                          ...invForm,
+                          category: e.target.value as InvestmentItem['category'],
+                        })
+                      }
+                    >
+                      <option value="Mutual Funds / SIP">Mutual Funds / SIP</option>
+                      <option value="Stocks / Equity">Stocks / Equity</option>
+                      <option value="FD / RD">FD / RD</option>
+                      <option value="PPF / EPF / NPS">PPF / EPF / NPS</option>
+                      <option value="Gold / SGB">Gold / SGB</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Invested Amount (₹)
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      value={invForm.investedAmount}
+                      onChange={(e) => setInvForm({ ...invForm, investedAmount: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Current Value (₹)
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      value={invForm.currentValue}
+                      onChange={(e) => setInvForm({ ...invForm, currentValue: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Monthly SIP / Contribution (₹)
+                    <input
+                      type="number"
+                      min="0"
+                      value={invForm.monthlySip}
+                      onChange={(e) => setInvForm({ ...invForm, monthlySip: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Expected Return (% p.a.)
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={invForm.expectedAnnualReturn}
+                      onChange={(e) =>
+                        setInvForm({ ...invForm, expectedAnnualReturn: e.target.value })
+                      }
+                    />
+                  </label>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn-ghost" onClick={() => setModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    Save Investment
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
