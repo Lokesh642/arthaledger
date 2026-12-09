@@ -18,6 +18,17 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Configure Persistent Debug Signing Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Restored persistent keystore for consistent app updates."
+          else
+            echo "Warning: ANDROID_DEBUG_KEYSTORE_B64 secret not set; using runner temporary keystore."
+          fi
       - name: Accept Android SDK Licenses & Ensure Platform 37
         run: |
           SDK_BIN="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
@@ -41,11 +52,13 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="3.${GITHUB_RUN_NUMBER}"
       - name: Print APK Signing SHA-1 for Google OAuth
         run: |
           echo "### Android APK SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
-          keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -E "SHA1|SHA256" >> $GITHUB_STEP_SUMMARY || true
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android | grep -E "SHA1:|SHA256:" >> $GITHUB_STEP_SUMMARY || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ArthaLedger-Android-APK
