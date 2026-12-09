@@ -32,6 +32,62 @@ export interface DeduplicationResult {
   }>;
 }
 
+export interface CreditUtilizationSummary {
+  totalLimit: number;
+  totalStatement: number;
+  overallUtilizationPct: number | null;
+  highUtilizationCards: Array<{
+    id: string;
+    cardName: string;
+    statementAmount: number;
+    creditLimit: number;
+    utilizationPct: number;
+  }>;
+}
+
+export interface UpcomingDueItem {
+  id: string;
+  kind: 'Credit Card' | 'Loan' | 'Gadget EMI' | 'Rent' | 'Insurance' | 'Friend';
+  title: string;
+  amount: number;
+  dueDate: string;
+  daysLeft: number;
+  targetTab: 'liabilities' | 'friends';
+}
+
+export interface MonthlyTrendPoint {
+  month: string;
+  label: string;
+  income: number;
+  liabilities: number;
+  foodDelivery: number;
+  otherExpenses: number;
+  sips: number;
+  surplus: number;
+}
+
+export interface BudgetStatusRow {
+  key: 'quickCommerce' | 'bikeAndFuel' | 'travelAndTrips';
+  label: string;
+  spent: number;
+  budget: number;
+  pct: number;
+  status: 'ok' | 'warning' | 'over' | 'unset';
+}
+
+export interface LoanPrepaymentResult {
+  principal: number;
+  annualRate: number;
+  monthlyEmi: number;
+  extraMonthly: number;
+  baseMonths: number;
+  newMonths: number;
+  monthsSaved: number;
+  baseInterest: number;
+  newInterest: number;
+  interestSaved: number;
+}
+
 export interface QuickCommerceSummary {
   totalSpend: number;
   orderCount: number;
@@ -57,6 +113,8 @@ export interface OtherExpensesSummary {
   count: number;
   bikeAndFuelTotal: number;
   travelAndTripsTotal: number;
+  latestServiceOdometerKm: number | null;
+  latestServiceDate: string | null;
   byCategory: Record<string, number>;
 }
 
@@ -64,7 +122,7 @@ export interface FriendBalanceRow {
   friendName: string;
   toGetBack: number;
   toGiveBack: number;
-  netBalance: number; // positive => friend owes you; negative => you owe friend
+  netBalance: number;
   pendingCount: number;
 }
 
@@ -113,6 +171,7 @@ export interface FinancialReport {
     deduplicatedOverlapTotal: number;
     netMonthlyLiabilities: number;
     deduplication: DeduplicationResult;
+    creditUtilization: CreditUtilizationSummary;
   };
   savingsAndInvestments: {
     totalLiquidSavings: number;
@@ -127,6 +186,9 @@ export interface FinancialReport {
   quickCommerce: QuickCommerceSummary;
   otherExpenses: OtherExpensesSummary;
   friends: FriendLedgerSummary;
+  budgets: BudgetStatusRow[];
+  upcomingDues: UpcomingDueItem[];
+  monthlyTrends: MonthlyTrendPoint[];
   cashflow: {
     monthlySalary: number;
     otherMonthlyIncome: number;
@@ -177,10 +239,15 @@ export function toMonthlyPremium(
 ): number;
 export function formatINR(amount: number): string;
 export function computeDeduplication(productEmis: any[], creditCardBills: any[]): DeduplicationResult;
+export function computeCreditUtilization(creditCardBills: any[]): CreditUtilizationSummary;
+export function computeLoanPrepayment(loan: any, extraMonthly: number): LoanPrepaymentResult;
+export function computeUpcomingDueDates(ledger: any, refDate?: Date, windowDays?: number): UpcomingDueItem[];
+export function computeMonthlyTrends(ledger: any, refDate?: Date, monthsCount?: number): MonthlyTrendPoint[];
 export function computeQuickCommerceSummary(orders: any[], targetMonth?: string): QuickCommerceSummary;
 export function computeOtherExpensesSummary(expenses: any[], targetMonth?: string): OtherExpensesSummary;
 export function computeFriendLedgerSummary(transactions: any[]): FriendLedgerSummary;
 export function computeFinancialReport(ledger: any, options?: { month?: string }): FinancialReport;
+export function mergeLedgers(localLedger: any, remoteLedger: any): any;
 export function parseQuickCommerceText(rawText: string): Array<{
   platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto';
   title: string;
@@ -194,4 +261,9 @@ export function parseQuickCommerceText(rawText: string): Array<{
   feesAndTip: number;
   date: string;
   isLateNight: boolean;
+}>;
+export function parseUniversalStatementText(rawText: string): Array<{
+  target: 'quickCommerceOrders' | 'otherExpenses' | 'friendTransactions';
+  summary: string;
+  payload: Record<string, any>;
 }>;

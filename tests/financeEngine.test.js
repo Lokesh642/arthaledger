@@ -4,12 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import {
+  computeCreditUtilization,
   computeDeduplication,
   computeFinancialReport,
   computeFriendLedgerSummary,
+  computeLoanPrepayment,
+  computeMonthlyTrends,
   computeOtherExpensesSummary,
   computeRemainingMonths,
+  computeUpcomingDueDates,
+  mergeLedgers,
   parseQuickCommerceText,
+  parseUniversalStatementText,
   toMonthlyPremium,
 } from '../shared/financeEngine.js';
 import { createAppServer } from '../server/index.js';
@@ -181,6 +187,65 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.ok(report.suggestions.length >= 3);
     assert.ok(report.suggestions.some((s) => s.title.includes('Loki')));
     assert.equal(report.quickCommerce.orderCount, 10);
+  });
+
+  it('computes loan prepayment months & interest saved', () => {
+    const res = computeLoanPrepayment(
+      { principalRemaining: 300000, interestRate: 13.5, monthlyEmi: 11200 },
+      5000
+    );
+    assert.ok(res.monthsSaved > 5);
+    assert.ok(res.interestSaved > 15000);
+  });
+
+  it('flags credit card utilization above 30% and tracks upcoming due dates & trends', () => {
+    const util = computeCreditUtilization([
+      { id: 'c1', cardName: 'HDFC', statementAmount: 45000, creditLimit: 100000 },
+    ]);
+    assert.equal(util.overallUtilizationPct, 45);
+    assert.equal(util.highUtilizationCards.length, 1);
+
+    const sample = createSampleLedger();
+    const dues = computeUpcomingDueDates(sample, new Date(2026, 11, 10), 15);
+    assert.ok(dues.length > 0);
+    const trends = computeMonthlyTrends(sample, new Date(2026, 11, 10), 6);
+    assert.equal(trends.length, 6);
+  });
+
+  it('merges local and remote ledgers per-item while honoring deletedAt tombstones', () => {
+    const local = {
+      meta: { updatedAt: '2026-12-10T02:00:00.000Z' },
+      profile: { userName: 'Loki', monthlyIncome: 120000 },
+      otherExpenses: [
+        { id: 'e1', title: 'Petrol', amount: 500, updatedAt: '2026-12-10T01:00:00.000Z' },
+        { id: 'e2', title: 'Old', amount: 300, updatedAt: '2026-12-10T02:00:00.000Z', deletedAt: '2026-12-10T02:00:00.000Z' },
+      ],
+    };
+    const remote = {
+      meta: { updatedAt: '2026-12-10T01:30:00.000Z' },
+      profile: { userName: 'Loki', monthlyIncome: 120000 },
+      otherExpenses: [
+        { id: 'e2', title: 'Old', amount: 300, updatedAt: '2026-12-10T01:00:00.000Z' },
+        { id: 'e3', title: 'Service', amount: 2200, updatedAt: '2026-12-10T01:30:00.000Z' },
+      ],
+    };
+    const merged = mergeLedgers(local, remote);
+    assert.equal(merged.otherExpenses.length, 3);
+    const e2 = merged.otherExpenses.find((x) => x.id === 'e2');
+    assert.ok(e2.deletedAt);
+    assert.ok(merged.otherExpenses.some((x) => x.id === 'e3'));
+  });
+
+  it('parses universal pasted lines across Swiggy, Fuel, and Friend splits', () => {
+    const items = parseUniversalStatementText(
+      'Swiggy - Biryani - ₹420\nShell Petrol - ₹750\nLent ₹1200 to Arjun for trip'
+    );
+    assert.equal(items.length, 3);
+    assert.equal(items[0].target, 'quickCommerceOrders');
+    assert.equal(items[1].target, 'otherExpenses');
+    assert.equal(items[1].payload.category, 'Fuel');
+    assert.equal(items[2].target, 'friendTransactions');
+    assert.equal(items[2].payload.friendName, 'Arjun');
   });
 });
 

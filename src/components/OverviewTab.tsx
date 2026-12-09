@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   CreditCard,
   ShieldCheck,
@@ -13,7 +14,7 @@ import {
 import { formatINR } from '../../shared/financeEngine';
 import type { ActiveTab, FinancialReport, Ledger } from '../types/finance';
 import { getAnimeRank } from './AnimeSystem';
-import { CashflowAllocationBar, DonutBreakdown, StabilityGauge } from './Charts';
+import { CashflowAllocationBar, DonutBreakdown, MonthlyTrendChart, StabilityGauge } from './Charts';
 
 interface Props {
   ledger: Ledger;
@@ -35,6 +36,8 @@ export const OverviewTab: React.FC<Props> = ({
     quickCommerce,
     otherExpenses,
     friends,
+    upcomingDues,
+    monthlyTrends,
     stability,
     suggestions,
   } = report;
@@ -303,32 +306,89 @@ export const OverviewTab: React.FC<Props> = ({
         </section>
       </div>
 
-      {/* Cashflow Allocation Bar */}
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2>Monthly Income Allocation</h2>
-            <p className="muted-sm">
-              Monthly take-home income: <strong>{formatINR(cashflow.monthlyIncome)}</strong>{' '}
-              <button className="link-btn" onClick={onQuickEditIncome}>
-                (Update income)
-              </button>
-            </p>
+      {/* Upcoming Due Dates (Next 15 Days) */}
+      {upcomingDues.length > 0 && (
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <CalendarClock size={18} className="icon-amber" />
+              <div>
+                <h2>Upcoming Due Dates (Next 15 Days)</h2>
+                <p className="muted-sm">
+                  Bills, EMIs, rent, insurance renewals &amp; friend due dates
+                </p>
+              </div>
+            </div>
           </div>
-          <span className="pill-neutral tabular">
-            Unallocated Surplus: {formatINR(cashflow.unallocatedMonthlySurplus)}/mo
-          </span>
-        </div>
+          <div className="due-strip-grid">
+            {upcomingDues.slice(0, 6).map((due) => (
+              <button
+                key={due.id}
+                type="button"
+                className="due-chip-card"
+                onClick={() => onNavigate(due.targetTab)}
+              >
+                <div className="due-chip-top">
+                  <span className="pill-neutral">{due.kind}</span>
+                  <span className={due.daysLeft <= 2 ? 'pill-danger' : 'pill-warn'}>
+                    {due.daysLeft <= 0
+                      ? due.daysLeft === 0
+                        ? 'Due today'
+                        : `${Math.abs(due.daysLeft)}d overdue`
+                      : `In ${due.daysLeft}d`}
+                  </span>
+                </div>
+                <strong className="due-chip-title">{due.title}</strong>
+                <div className="due-chip-meta tabular">
+                  <strong>{formatINR(due.amount)}</strong>
+                  <span className="muted-xs">{due.dueDate}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
-        <CashflowAllocationBar
-          income={cashflow.monthlyIncome}
-          liabilities={liabilities.netMonthlyLiabilities}
-          sips={savingsAndInvestments.totalMonthlySip}
-          quickCommerce={quickCommerce.totalSpend}
-          otherExpenses={otherExpenses.totalSpend}
-          surplus={cashflow.unallocatedMonthlySurplus}
-        />
-      </section>
+      {/* 6-Month Cashflow Trend + Allocation */}
+      <div className="two-col-grid">
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>6-Month Outflow &amp; Surplus Trend</h2>
+              <p className="muted-sm">
+                Dash marker = Salary + Income · Hover or tap bars for monthly breakdown
+              </p>
+            </div>
+          </div>
+          <MonthlyTrendChart points={monthlyTrends} />
+        </section>
+
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Monthly Income Allocation</h2>
+              <p className="muted-sm">
+                Monthly take-home income: <strong>{formatINR(cashflow.monthlyIncome)}</strong>{' '}
+                <button className="link-btn" onClick={onQuickEditIncome}>
+                  (Update salary)
+                </button>
+              </p>
+            </div>
+            <span className="pill-neutral tabular">
+              Surplus: {formatINR(cashflow.unallocatedMonthlySurplus)}/mo
+            </span>
+          </div>
+
+          <CashflowAllocationBar
+            income={cashflow.monthlyIncome}
+            liabilities={liabilities.netMonthlyLiabilities}
+            sips={savingsAndInvestments.totalMonthlySip}
+            quickCommerce={quickCommerce.totalSpend}
+            otherExpenses={otherExpenses.totalSpend}
+            surplus={cashflow.unallocatedMonthlySurplus}
+          />
+        </section>
+      </div>
 
       {/* Top Personalized Tips from Report */}
       <section className="card">

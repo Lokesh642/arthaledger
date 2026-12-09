@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PiggyBank, Plus, Trash2, TrendingUp } from 'lucide-react';
+import { Pencil, PiggyBank, Plus, Trash2, TrendingUp } from 'lucide-react';
 import { formatINR } from '../../shared/financeEngine';
 import type {
   CollectionName,
@@ -16,6 +16,11 @@ interface Props {
   report: FinancialReport;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   onAdd: <T extends object>(collection: CollectionName, item: T) => Promise<void>;
+  onUpdate: <T extends object>(
+    collection: CollectionName,
+    id: string,
+    patch: Partial<T>
+  ) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
 }
 
@@ -33,10 +38,15 @@ export const InvestmentsTab: React.FC<Props> = ({
   report,
   onUpdateProfile,
   onAdd,
+  onUpdate,
   onDelete,
 }) => {
   const { savingsAndInvestments, cashflow } = report;
-  const [modal, setModal] = useState<null | 'savings' | 'investment'>(null);
+  const [modal, setModal] = useState<
+    | null
+    | { kind: 'savings'; editItem?: SavingsAccountItem }
+    | { kind: 'investment'; editItem?: InvestmentItem }
+  >(null);
 
   const [salaryDraft, setSalaryDraft] = useState(
     String(ledger.profile.monthlySalary ?? ledger.profile.monthlyIncome ?? 0)
@@ -64,6 +74,32 @@ export const InvestmentsTab: React.FC<Props> = ({
     expectedAnnualReturn: '12',
   });
 
+  const activeSavings = ledger.savingsAccounts.filter((x) => !x.deletedAt);
+  const activeInvestments = ledger.investments.filter((x) => !x.deletedAt);
+
+  const openSavingsModal = (editItem?: SavingsAccountItem) => {
+    setSavForm({
+      accountName: editItem?.accountName || '',
+      bucketType: editItem?.bucketType || 'Emergency Fund',
+      balance: editItem ? String(editItem.balance) : '',
+      monthlyContribution: editItem ? String(editItem.monthlyContribution) : '',
+      interestRate: editItem ? String(editItem.interestRate) : '6.5',
+    });
+    setModal({ kind: 'savings', editItem });
+  };
+
+  const openInvestmentModal = (editItem?: InvestmentItem) => {
+    setInvForm({
+      name: editItem?.name || '',
+      category: editItem?.category || 'Mutual Funds / SIP',
+      investedAmount: editItem ? String(editItem.investedAmount) : '',
+      currentValue: editItem ? String(editItem.currentValue) : '',
+      monthlySip: editItem ? String(editItem.monthlySip) : '',
+      expectedAnnualReturn: editItem ? String(editItem.expectedAnnualReturn) : '12',
+    });
+    setModal({ kind: 'investment', editItem });
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const sal = Number(salaryDraft) || 0;
@@ -77,31 +113,39 @@ export const InvestmentsTab: React.FC<Props> = ({
     });
   };
 
-  const handleAddSavings = async (e: React.FormEvent) => {
+  const handleSaveSavings = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onAdd<Omit<SavingsAccountItem, 'id'>>('savingsAccounts', {
+    const payload: Omit<SavingsAccountItem, 'id'> = {
       accountName: savForm.accountName.trim(),
       bucketType: savForm.bucketType,
       balance: Number(savForm.balance) || 0,
       monthlyContribution: Number(savForm.monthlyContribution) || 0,
       interestRate: Number(savForm.interestRate) || 0,
-    });
+    };
+    if (modal?.kind === 'savings' && modal.editItem) {
+      await onUpdate('savingsAccounts', modal.editItem.id, payload);
+    } else {
+      await onAdd('savingsAccounts', payload);
+    }
     setModal(null);
-    setSavForm({ ...savForm, accountName: '', balance: '', monthlyContribution: '' });
   };
 
-  const handleAddInvestment = async (e: React.FormEvent) => {
+  const handleSaveInvestment = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onAdd<Omit<InvestmentItem, 'id'>>('investments', {
+    const payload: Omit<InvestmentItem, 'id'> = {
       name: invForm.name.trim(),
       category: invForm.category,
       investedAmount: Number(invForm.investedAmount) || 0,
       currentValue: Number(invForm.currentValue) || 0,
       monthlySip: Number(invForm.monthlySip) || 0,
       expectedAnnualReturn: Number(invForm.expectedAnnualReturn) || 0,
-    });
+    };
+    if (modal?.kind === 'investment' && modal.editItem) {
+      await onUpdate('investments', modal.editItem.id, payload);
+    } else {
+      await onAdd('investments', payload);
+    }
     setModal(null);
-    setInvForm({ ...invForm, name: '', investedAmount: '', currentValue: '', monthlySip: '' });
   };
 
   const allocSlices = Object.entries(savingsAndInvestments.assetAllocation).map(
@@ -117,13 +161,12 @@ export const InvestmentsTab: React.FC<Props> = ({
 
   return (
     <div className="tab-stack">
-      {/* Income & Savings Goals + Portfolio KPIs */}
       <div className="two-col-grid">
         <section className="card">
           <div className="card-header">
             <div>
-              <h2>Income & Emergency Buffer Targets</h2>
-              <p className="muted-sm">Used to calculate DTI, savings rate & stability score</p>
+              <h2>Salary &amp; Emergency Buffer Targets</h2>
+              <p className="muted-sm">Used to calculate DTI, savings rate &amp; stability score</p>
             </div>
           </div>
           <form onSubmit={handleSaveProfile} className="inline-profile-form">
@@ -181,7 +224,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                   className="progress-fill"
                   style={{
                     width: `${runwayPct}%`,
-                    backgroundColor: runwayPct >= 100 ? '#059669' : runwayPct >= 50 ? '#d97706' : '#e11d48',
+                    backgroundColor:
+                      runwayPct >= 100 ? '#059669' : runwayPct >= 50 ? '#d97706' : '#e11d48',
                   }}
                 />
               </div>
@@ -200,7 +244,11 @@ export const InvestmentsTab: React.FC<Props> = ({
               <h2>Investment Asset Allocation</h2>
               <p className="muted-sm">
                 Gain:{' '}
-                <strong className={savingsAndInvestments.portfolioGain >= 0 ? 'text-emerald' : 'text-rose'}>
+                <strong
+                  className={
+                    savingsAndInvestments.portfolioGain >= 0 ? 'text-emerald' : 'text-rose'
+                  }
+                >
                   {savingsAndInvestments.portfolioGain >= 0 ? '+' : ''}
                   {formatINR(savingsAndInvestments.portfolioGain)} (
                   {savingsAndInvestments.portfolioGainPct.toFixed(1)}%)
@@ -223,19 +271,20 @@ export const InvestmentsTab: React.FC<Props> = ({
           <div className="title-with-icon">
             <PiggyBank size={18} className="icon-emerald" />
             <div>
-              <h3>Liquid Savings & Emergency Accounts</h3>
+              <h3>Liquid Savings &amp; Emergency Accounts</h3>
               <p className="muted-sm">
-                Total liquid cash: <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong>{' '}
-                · Monthly contribution: {formatINR(savingsAndInvestments.monthlySavingsContribution)}/mo
+                Total liquid cash:{' '}
+                <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong> · Monthly
+                contribution: {formatINR(savingsAndInvestments.monthlySavingsContribution)}/mo
               </p>
             </div>
           </div>
-          <button className="btn-primary-sm" onClick={() => setModal('savings')}>
+          <button className="btn-primary-sm" onClick={() => openSavingsModal()}>
             <Plus size={14} /> Add Savings Account
           </button>
         </div>
 
-        {ledger.savingsAccounts.length === 0 ? (
+        {activeSavings.length === 0 ? (
           <p className="empty-state">No savings accounts added yet.</p>
         ) : (
           <div className="table-wrap">
@@ -247,11 +296,11 @@ export const InvestmentsTab: React.FC<Props> = ({
                   <th>Current Balance</th>
                   <th>Monthly Addition</th>
                   <th>Interest</th>
-                  <th></th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {ledger.savingsAccounts.map((acc) => (
+                {activeSavings.map((acc) => (
                   <tr key={acc.id}>
                     <td data-label="Account">
                       <strong>{acc.accountName}</strong>
@@ -268,13 +317,22 @@ export const InvestmentsTab: React.FC<Props> = ({
                     <td data-label="Interest" className="tabular">
                       {acc.interestRate}% p.a.
                     </td>
-                    <td data-label="Remove">
-                      <button
-                        className="icon-btn-danger"
-                        onClick={() => onDelete('savingsAccounts', acc.id)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                    <td data-label="Actions">
+                      <div className="row-actions">
+                        <button
+                          className="icon-btn"
+                          title="Edit account"
+                          onClick={() => openSavingsModal(acc)}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          className="icon-btn-danger"
+                          onClick={() => onDelete('savingsAccounts', acc.id)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -290,19 +348,19 @@ export const InvestmentsTab: React.FC<Props> = ({
           <div className="title-with-icon">
             <TrendingUp size={18} className="icon-indigo" />
             <div>
-              <h3>Investments & SIP Portfolio</h3>
+              <h3>Investments &amp; SIP Portfolio</h3>
               <p className="muted-sm">
                 Invested {formatINR(savingsAndInvestments.totalInvested)} → Current{' '}
                 <strong>{formatINR(savingsAndInvestments.totalPortfolioValue)}</strong>
               </p>
             </div>
           </div>
-          <button className="btn-primary-sm" onClick={() => setModal('investment')}>
+          <button className="btn-primary-sm" onClick={() => openInvestmentModal()}>
             <Plus size={14} /> Add Investment
           </button>
         </div>
 
-        {ledger.investments.length === 0 ? (
+        {activeInvestments.length === 0 ? (
           <p className="empty-state">No investments added yet.</p>
         ) : (
           <div className="table-wrap">
@@ -315,11 +373,11 @@ export const InvestmentsTab: React.FC<Props> = ({
                   <th>Current Value</th>
                   <th>Unrealized P&amp;L</th>
                   <th>Monthly SIP</th>
-                  <th></th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {ledger.investments.map((inv) => {
+                {activeInvestments.map((inv) => {
                   const pnl = inv.currentValue - inv.investedAmount;
                   const pnlPct = inv.investedAmount > 0 ? (pnl / inv.investedAmount) * 100 : 0;
                   return (
@@ -346,13 +404,22 @@ export const InvestmentsTab: React.FC<Props> = ({
                       <td data-label="SIP" className="tabular">
                         {formatINR(inv.monthlySip)}/mo
                       </td>
-                      <td data-label="Remove">
-                        <button
-                          className="icon-btn-danger"
-                          onClick={() => onDelete('investments', inv.id)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                      <td data-label="Actions">
+                        <div className="row-actions">
+                          <button
+                            className="icon-btn"
+                            title="Edit investment"
+                            onClick={() => openInvestmentModal(inv)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            className="icon-btn-danger"
+                            onClick={() => onDelete('investments', inv.id)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -366,9 +433,11 @@ export const InvestmentsTab: React.FC<Props> = ({
       {modal && (
         <div className="modal-backdrop" onClick={() => setModal(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            {modal === 'savings' && (
-              <form onSubmit={handleAddSavings} className="modal-form">
-                <h3>Add Savings / Emergency Bucket</h3>
+            {modal.kind === 'savings' && (
+              <form onSubmit={handleSaveSavings} className="modal-form">
+                <h3>
+                  {modal.editItem ? 'Edit Savings / Emergency Bucket' : 'Add Savings / Emergency Bucket'}
+                </h3>
                 <div className="form-row-2">
                   <label>
                     Account Name
@@ -435,15 +504,15 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Cancel
                   </button>
                   <button type="submit" className="btn-primary">
-                    Save Account
+                    {modal.editItem ? 'Update Account' : 'Save Account'}
                   </button>
                 </div>
               </form>
             )}
 
-            {modal === 'investment' && (
-              <form onSubmit={handleAddInvestment} className="modal-form">
-                <h3>Add Investment</h3>
+            {modal.kind === 'investment' && (
+              <form onSubmit={handleSaveInvestment} className="modal-form">
+                <h3>{modal.editItem ? 'Edit Investment' : 'Add Investment'}</h3>
                 <div className="form-row-2">
                   <label>
                     Asset / Fund Name
@@ -524,7 +593,7 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Cancel
                   </button>
                   <button type="submit" className="btn-primary">
-                    Save Investment
+                    {modal.editItem ? 'Update Investment' : 'Save Investment'}
                   </button>
                 </div>
               </form>

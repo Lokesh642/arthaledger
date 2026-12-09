@@ -14,6 +14,13 @@ export function createSampleLedger() {
       liquidSavings: 245000,
       monthlySavingsGoal: 30000,
       targetEmergencyMonths: 6,
+      categoryBudgets: {
+        quickCommerce: 4500,
+        bikeAndFuel: 5500,
+        travelAndTrips: 6000,
+      },
+      nextServiceIntervalKm: 3500,
+      notificationsEnabled: true,
     },
     loans: [
       {
@@ -79,6 +86,7 @@ export function createSampleLedger() {
         cardName: 'HDFC Millennia',
         statementAmount: 24800,
         minimumDue: 1240,
+        creditLimit: 100000,
         billingMonth: '2026-12',
         dueDate: '2026-12-18',
         isPaid: false,
@@ -90,6 +98,7 @@ export function createSampleLedger() {
         cardName: 'ICICI Amazon Pay',
         statementAmount: 9400,
         minimumDue: 470,
+        creditLimit: 120000,
         billingMonth: '2026-12',
         dueDate: '2026-12-22',
         isPaid: false,
@@ -290,6 +299,7 @@ export function createSampleLedger() {
         amount: 2850,
         date: '2026-12-03',
         notes: 'Engine oil + brake pads check',
+        odometerKm: 14200,
       },
       {
         id: 'exp-2',

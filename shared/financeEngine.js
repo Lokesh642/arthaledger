@@ -280,11 +280,23 @@ export function computeQuickCommerceSummary(orders = [], targetMonth) {
  * @param {string} [targetMonth]
  */
 export function computeOtherExpensesSummary(expenses = [], targetMonth) {
-  const active = targetMonth ? filterOrdersByMonth(expenses, targetMonth) : expenses;
+  const notDeleted = expenses.filter((e) => !e.deletedAt);
+  const active = targetMonth ? filterOrdersByMonth(notDeleted, targetMonth) : notDeleted;
   let totalSpend = 0;
   let bikeAndFuelTotal = 0;
   let travelAndTripsTotal = 0;
+  let latestServiceOdometerKm = null;
+  let latestServiceDate = null;
   const byCategory = {};
+
+  for (const exp of notDeleted) {
+    if (exp.category === 'Bike Maintenance' && Number(exp.odometerKm) > 0) {
+      if (!latestServiceDate || String(exp.date || '') >= latestServiceDate) {
+        latestServiceDate = exp.date || null;
+        latestServiceOdometerKm = Number(exp.odometerKm);
+      }
+    }
+  }
 
   for (const exp of active) {
     const amt = Math.max(0, Number(exp.amount) || 0);
@@ -304,8 +316,274 @@ export function computeOtherExpensesSummary(expenses = [], targetMonth) {
     count: active.length,
     bikeAndFuelTotal,
     travelAndTripsTotal,
+    latestServiceOdometerKm,
+    latestServiceDate,
     byCategory,
   };
+}
+
+/**
+ * Compute credit card utilization across cards with creditLimit set.
+ * @param {Array} creditCardBills
+ */
+export function computeCreditUtilization(creditCardBills = []) {
+  let totalLimit = 0;
+  let totalStatement = 0;
+  const highUtilizationCards = [];
+
+  for (const bill of creditCardBills) {
+    if (bill.deletedAt) continue;
+    const limit = Math.max(0, Number(bill.creditLimit) || 0);
+    const stmt = Math.max(0, Number(bill.statementAmount) || 0);
+    if (limit > 0) {
+      totalLimit += limit;
+      totalStatement += stmt;
+      const pct = (stmt / limit) * 100;
+      if (pct >= 30) {
+        highUtilizationCards.push({
+          id: bill.id,
+          cardName: bill.cardName,
+          statementAmount: stmt,
+          creditLimit: limit,
+          utilizationPct: pct,
+        });
+      }
+    }
+  }
+
+  return {
+    totalLimit,
+    totalStatement,
+    overallUtilizationPct: totalLimit > 0 ? (totalStatement / totalLimit) * 100 : null,
+    highUtilizationCards,
+  };
+}
+
+/**
+ * Exact month-by-month amortization comparison for loan extra prepayment.
+ * @param {object} loan
+ * @param {number} extraMonthly
+ */
+export function computeLoanPrepayment(loan, extraMonthly = 0) {
+  const principal = Math.max(0, Number(loan?.principalRemaining) || 0);
+  const annualRate = Math.max(0, Number(loan?.interestRate) || 0);
+  const monthlyEmi = Math.max(0, Number(loan?.monthlyEmi) || 0);
+  const extra = Math.max(0, Number(extraMonthly) || 0);
+
+  function simulate(payment) {
+    if (principal <= 0 || payment <= 0) return { months: 0, interest: 0 };
+    const r = annualRate / 100 / 12;
+    let bal = principal;
+    let months = 0;
+    let totalInterest = 0;
+    while (bal > 0.5 && months < 600) {
+      const interest = bal * r;
+      if (payment <= interest && r > 0) {
+        return { months: 600, interest: totalInterest };
+      }
+      totalInterest += interest;
+      bal = Math.max(0, bal + interest - payment);
+      months += 1;
+    }
+    return { months, interest: Math.round(totalInterest) };
+  }
+
+  const base = simulate(monthlyEmi);
+  const prepay = simulate(monthlyEmi + extra);
+
+  return {
+    principal,
+    annualRate,
+    monthlyEmi,
+    extraMonthly: extra,
+    baseMonths: base.months,
+    newMonths: prepay.months,
+    monthsSaved: Math.max(0, base.months - prepay.months),
+    baseInterest: base.interest,
+    newInterest: prepay.interest,
+    interestSaved: Math.max(0, base.interest - prepay.interest),
+  };
+}
+
+/**
+ * Compute upcoming due dates within windowDays across CC bills, loans, EMIs, rent, premiums, and friends.
+ * @param {object} ledger
+ * @param {Date} [refDate]
+ * @param {number} [windowDays]
+ */
+export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays = 15) {
+  const today = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
+  const items = [];
+
+  function nextOccurrenceFromDay(dueDay) {
+    const day = Math.min(28, Math.max(1, Number(dueDay) || 1));
+    let candidate = new Date(today.getFullYear(), today.getMonth(), day);
+    if (candidate < today) {
+      candidate = new Date(today.getFullYear(), today.getMonth() + 1, day);
+    }
+    return candidate;
+  }
+
+  function pushIfInWindow(item) {
+    const due = new Date(item.dueDate + 'T00:00:00');
+    if (Number.isNaN(due.getTime())) return;
+    const diffDays = Math.round((due.getTime() - today.getTime()) / 86400000);
+    if (diffDays >= -2 && diffDays <= windowDays) {
+      items.push({ ...item, daysLeft: diffDays });
+    }
+  }
+
+  for (const bill of ledger?.creditCardBills || []) {
+    if (bill.deletedAt || bill.isPaid || !bill.dueDate) continue;
+    pushIfInWindow({
+      id: `due-cc-${bill.id}`,
+      kind: 'Credit Card',
+      title: `${bill.cardName} Bill`,
+      amount: Number(bill.statementAmount) || 0,
+      dueDate: bill.dueDate,
+      targetTab: 'liabilities',
+    });
+  }
+
+  for (const loan of ledger?.loans || []) {
+    if (loan.deletedAt) continue;
+    if (computeRemainingMonths(loan.startDate, loan.tenureMonths, loan.remainingMonths, today) <= 0) continue;
+    const d = nextOccurrenceFromDay(loan.dueDay);
+    pushIfInWindow({
+      id: `due-loan-${loan.id}`,
+      kind: 'Loan',
+      title: loan.name,
+      amount: Number(loan.monthlyEmi) || 0,
+      dueDate: d.toISOString().slice(0, 10),
+      targetTab: 'liabilities',
+    });
+  }
+
+  for (const emi of ledger?.productEmis || []) {
+    if (emi.deletedAt || emi.paymentSource === 'credit_card') continue;
+    if (computeRemainingMonths(emi.startDate, emi.totalMonths, emi.remainingMonths, today) <= 0) continue;
+    const d = nextOccurrenceFromDay(emi.dueDay);
+    pushIfInWindow({
+      id: `due-emi-${emi.id}`,
+      kind: 'Gadget EMI',
+      title: emi.productName,
+      amount: Number(emi.monthlyEmi) || 0,
+      dueDate: d.toISOString().slice(0, 10),
+      targetTab: 'liabilities',
+    });
+  }
+
+  for (const rent of ledger?.rents || []) {
+    if (rent.deletedAt) continue;
+    const d = nextOccurrenceFromDay(rent.dueDay);
+    pushIfInWindow({
+      id: `due-rent-${rent.id}`,
+      kind: 'Rent',
+      title: rent.label,
+      amount: Number(rent.monthlyAmount) || 0,
+      dueDate: d.toISOString().slice(0, 10),
+      targetTab: 'liabilities',
+    });
+  }
+
+  for (const prem of ledger?.premiums || []) {
+    if (prem.deletedAt || !prem.nextDueDate) continue;
+    pushIfInWindow({
+      id: `due-prem-${prem.id}`,
+      kind: 'Insurance',
+      title: prem.policyName,
+      amount: Number(prem.amount) || 0,
+      dueDate: prem.nextDueDate,
+      targetTab: 'liabilities',
+    });
+  }
+
+  for (const fr of ledger?.friendTransactions || []) {
+    if (fr.deletedAt || fr.status === 'settled' || !fr.dueDate) continue;
+    pushIfInWindow({
+      id: `due-fr-${fr.id}`,
+      kind: 'Friend',
+      title: `${fr.friendName} (${fr.direction === 'give' ? 'Get Back' : 'Give Back'})`,
+      amount: Number(fr.amount) || 0,
+      dueDate: fr.dueDate,
+      targetTab: 'friends',
+    });
+  }
+
+  items.sort((a, b) => a.daysLeft - b.daysLeft);
+  return items;
+}
+
+/**
+ * Compute 6-month trend points leading up to refDate.
+ * @param {object} ledger
+ * @param {Date} [refDate]
+ * @param {number} [monthsCount]
+ */
+export function computeMonthlyTrends(ledger, refDate = new Date(), monthsCount = 6) {
+  const profile = ledger?.profile || {};
+  const sal = Math.max(0, Number(profile.monthlySalary) || 0);
+  const oth = Math.max(0, Number(profile.otherMonthlyIncome) || 0);
+  const income = sal + oth > 0 ? sal + oth : Math.max(0, Number(profile.monthlyIncome) || 0);
+
+  const loans = (ledger?.loans || []).filter((x) => !x.deletedAt);
+  const productEmis = (ledger?.productEmis || []).filter((x) => !x.deletedAt);
+  const creditCardBills = (ledger?.creditCardBills || []).filter((x) => !x.deletedAt);
+  const rents = (ledger?.rents || []).filter((x) => !x.deletedAt);
+  const premiums = (ledger?.premiums || []).filter((x) => !x.deletedAt);
+  const investments = (ledger?.investments || []).filter((x) => !x.deletedAt);
+  const qcOrders = (ledger?.quickCommerceOrders || []).filter((x) => !x.deletedAt);
+  const otherExps = (ledger?.otherExpenses || []).filter((x) => !x.deletedAt);
+
+  const sips = investments.reduce((s, inv) => s + Math.max(0, Number(inv.monthlySip) || 0), 0);
+  const rentSum = rents.reduce((s, r) => s + Math.max(0, Number(r.monthlyAmount) || 0), 0);
+  const premSum = premiums.reduce((s, p) => s + toMonthlyPremium(p.amount, p.frequency), 0);
+  const ccDedup = computeDeduplication(productEmis, creditCardBills);
+  const ccBase = creditCardBills.reduce((s, b) => s + Math.max(0, Number(b.statementAmount) || 0), 0);
+
+  const points = [];
+  for (let i = monthsCount - 1; i >= 0; i -= 1) {
+    const dt = new Date(refDate.getFullYear(), refDate.getMonth() - i, 15);
+    const yyyy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const monthKey = `${yyyy}-${mm}`;
+    const label = dt.toLocaleString('en-US', { month: 'short' });
+
+    const loansForMonth = loans
+      .filter((l) => {
+        if (l.startDate && l.startDate > monthKey) return false;
+        return computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, dt) > 0;
+      })
+      .reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
+
+    const emisForMonth = productEmis
+      .filter((e) => {
+        if (e.startDate && e.startDate > monthKey) return false;
+        return computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, dt) > 0;
+      })
+      .reduce((s, e) => s + Math.max(0, Number(e.monthlyEmi) || 0), 0);
+
+    // Only apply full CC statement for the latest month so historical months don't over-estimate
+    const ccPart = i === 0 ? Math.max(0, ccBase - ccDedup.totalDeduplicated) : 0;
+    const liabilities = Math.round(loansForMonth + emisForMonth + rentSum + premSum + ccPart);
+
+    const foodDelivery = computeQuickCommerceSummary(qcOrders, monthKey).totalSpend;
+    const otherExpenses = computeOtherExpensesSummary(otherExps, monthKey).totalSpend;
+    const surplus = Math.round(income - liabilities - foodDelivery - otherExpenses - sips);
+
+    points.push({
+      month: monthKey,
+      label,
+      income: Math.round(income),
+      liabilities,
+      foodDelivery: Math.round(foodDelivery),
+      otherExpenses: Math.round(otherExpenses),
+      sips: Math.round(sips),
+      surplus,
+    });
+  }
+
+  return points;
 }
 
 /**
@@ -372,16 +650,16 @@ export function computeFriendLedgerSummary(transactions = []) {
  */
 export function computeFinancialReport(ledger, options = {}) {
   const profile = ledger?.profile || {};
-  const loans = ledger?.loans || [];
-  const productEmis = ledger?.productEmis || [];
-  const creditCardBills = ledger?.creditCardBills || [];
-  const rents = ledger?.rents || [];
-  const premiums = ledger?.premiums || [];
-  const savingsAccounts = ledger?.savingsAccounts || [];
-  const investments = ledger?.investments || [];
-  const quickCommerceOrders = ledger?.quickCommerceOrders || [];
-  const otherExpensesList = ledger?.otherExpenses || [];
-  const friendTransactions = ledger?.friendTransactions || [];
+  const loans = (ledger?.loans || []).filter((x) => !x.deletedAt);
+  const productEmis = (ledger?.productEmis || []).filter((x) => !x.deletedAt);
+  const creditCardBills = (ledger?.creditCardBills || []).filter((x) => !x.deletedAt);
+  const rents = (ledger?.rents || []).filter((x) => !x.deletedAt);
+  const premiums = (ledger?.premiums || []).filter((x) => !x.deletedAt);
+  const savingsAccounts = (ledger?.savingsAccounts || []).filter((x) => !x.deletedAt);
+  const investments = (ledger?.investments || []).filter((x) => !x.deletedAt);
+  const quickCommerceOrders = (ledger?.quickCommerceOrders || []).filter((x) => !x.deletedAt);
+  const otherExpensesList = (ledger?.otherExpenses || []).filter((x) => !x.deletedAt);
+  const friendTransactions = (ledger?.friendTransactions || []).filter((x) => !x.deletedAt);
 
   const monthlySalary = Math.max(0, Number(profile.monthlySalary) || 0);
   const otherMonthlyIncome = Math.max(0, Number(profile.otherMonthlyIncome) || 0);
@@ -580,6 +858,39 @@ export function computeFinancialReport(ledger, options = {}) {
   else if (stabilityScore >= 65) stabilityBand = 'Healthy (Room to Optimize)';
   else if (stabilityScore >= 45) stabilityBand = 'Moderate / Vulnerable';
 
+  const creditUtilization = computeCreditUtilization(creditCardBills);
+  const upcomingDues = computeUpcomingDueDates(ledger);
+  const monthlyTrends = computeMonthlyTrends(ledger);
+
+  const budgetCfg = profile.categoryBudgets || {};
+  const budgets = [
+    {
+      key: 'quickCommerce',
+      label: 'Swiggy & Zepto',
+      spent: quickCommerce.totalSpend,
+      budget: Number(budgetCfg.quickCommerce) || 0,
+    },
+    {
+      key: 'bikeAndFuel',
+      label: 'Bike & Fuel',
+      spent: otherExpenses.bikeAndFuelTotal,
+      budget: Number(budgetCfg.bikeAndFuel) || 0,
+    },
+    {
+      key: 'travelAndTrips',
+      label: 'Travel & Trips',
+      spent: otherExpenses.travelAndTripsTotal,
+      budget: Number(budgetCfg.travelAndTrips) || 0,
+    },
+  ].map((b) => {
+    const pct = b.budget > 0 ? (b.spent / b.budget) * 100 : 0;
+    let status = 'unset';
+    if (b.budget > 0) {
+      status = pct >= 100 ? 'over' : pct >= 80 ? 'warning' : 'ok';
+    }
+    return { ...b, pct, status };
+  });
+
   // 6. Personalized Suggestions & Tips Based on User's Report
   const userName = String(profile.userName || '').trim() || 'Loki';
   const suggestions = generateSuggestions({
@@ -588,6 +899,8 @@ export function computeFinancialReport(ledger, options = {}) {
     dtiRatio,
     netMonthlyLiabilities,
     deduplication,
+    creditUtilization,
+    budgets,
     loans,
     activeProductEmis,
     creditCardBills,
@@ -639,6 +952,7 @@ export function computeFinancialReport(ledger, options = {}) {
       deduplicatedOverlapTotal: deduplication.totalDeduplicated,
       netMonthlyLiabilities,
       deduplication,
+      creditUtilization,
     },
     savingsAndInvestments: {
       totalLiquidSavings,
@@ -653,6 +967,9 @@ export function computeFinancialReport(ledger, options = {}) {
     quickCommerce,
     otherExpenses,
     friends,
+    budgets,
+    upcomingDues,
+    monthlyTrends,
     cashflow: {
       monthlySalary: effectiveSalary,
       otherMonthlyIncome,
@@ -949,6 +1266,35 @@ function generateSuggestions(ctx) {
     });
   }
 
+  if (ctx.creditUtilization?.highUtilizationCards?.length > 0) {
+    const topCard = ctx.creditUtilization.highUtilizationCards[0];
+    tips.push({
+      id: `cc-util-${topCard.id}`,
+      priority: topCard.utilizationPct >= 50 ? 'high' : 'medium',
+      category: 'CIBIL & Credit Utilization',
+      title: `${topCard.cardName} utilization is ${topCard.utilizationPct.toFixed(0)}% (keep ≤ 30%)`,
+      detail: `Your statement (${formatINR(topCard.statementAmount)}) uses ${topCard.utilizationPct.toFixed(1)}% of its ${formatINR(topCard.creditLimit)} limit. Paying part of the balance before statement generation keeps CIBIL utilization healthy.`,
+      impactMonthly: 0,
+      actionLabel: 'Check Card Bills',
+      targetTab: 'liabilities',
+    });
+  }
+
+  for (const b of ctx.budgets || []) {
+    if (b.status === 'over' || b.status === 'warning') {
+      tips.push({
+        id: `budget-${b.key}`,
+        priority: b.status === 'over' ? 'high' : 'medium',
+        category: 'Monthly Budget Guard',
+        title: `${b.label} ${b.status === 'over' ? 'exceeded' : 'is at'} ${b.pct.toFixed(0)}% of your ${formatINR(b.budget)} cap`,
+        detail: `Spent ${formatINR(b.spent)} out of your ${formatINR(b.budget)} target this month.`,
+        impactMonthly: Math.max(0, Math.round(b.spent - b.budget)),
+        actionLabel: 'Review Spend',
+        targetTab: 'expenses',
+      });
+    }
+  }
+
   if (ctx.unallocatedMonthlySurplus > 5000) {
     tips.push({
       id: 'deploy-surplus',
@@ -1054,4 +1400,150 @@ export function parseQuickCommerceText(rawText) {
   }
 
   return parsed;
+}
+
+/**
+ * Universal statement/SMS/notes parser supporting Swiggy/Zepto, Bike/Fuel/Travel, and Friends splits.
+ * @param {string} rawText
+ */
+export function parseUniversalStatementText(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const results = [];
+
+  for (const line of lines) {
+    const lower = line.toLowerCase();
+    if (lower.includes('swiggy') || lower.includes('zepto') || lower.includes('instamart')) {
+      const qc = parseQuickCommerceText(line);
+      for (const item of qc) {
+        results.push({
+          target: 'quickCommerceOrders',
+          summary: `${item.platform}: ${item.title} (${formatINR(item.amount)})`,
+          payload: item,
+        });
+      }
+      continue;
+    }
+
+    const dateMatch = line.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+    const date = dateMatch ? dateMatch[1] : today;
+    const strippedDate = dateMatch ? line.replace(dateMatch[0], ' ') : line;
+    const currencyMatch = strippedDate.match(/(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]+)?)/i);
+    let amount = 0;
+    if (currencyMatch) {
+      amount = Number(currencyMatch[1].replace(/,/g, ''));
+    } else {
+      const nums = strippedDate.match(/\b([0-9]{2,6}(?:\.[0-9]{1,2})?)\b/g);
+      if (nums && nums.length > 0) amount = Number(nums[nums.length - 1]);
+    }
+    if (!amount || Number.isNaN(amount)) continue;
+
+    // Friend transaction heuristic
+    if (/\b(lent|owe|owed|split|friend|paid for|get back|give back)\b/i.test(line)) {
+      const direction = /\b(owe|owed|borrowed|give back)\b/i.test(line) ? 'owe' : 'give';
+      const nameMatch = line.match(/(?:to|from|with|for)\s+([A-Z][a-zA-Z]{1,20})/);
+      const friendName = nameMatch ? nameMatch[1] : 'Friend';
+      results.push({
+        target: 'friendTransactions',
+        summary: `Friend (${direction === 'give' ? 'Get Back' : 'Give Back'}): ${friendName} ${formatINR(amount)}`,
+        payload: {
+          friendName,
+          direction,
+          amount,
+          reason: line.slice(0, 70),
+          date,
+          status: 'pending',
+        },
+      });
+      continue;
+    }
+
+    // Other Expense heuristic (Fuel, Bike Maintenance, Travel, Trips)
+    let category = 'Shopping & Other';
+    if (/\b(petrol|diesel|shell|hp|indian\s*oil|iocl|bpcl|fuel)\b/i.test(line)) {
+      category = 'Fuel';
+    } else if (/\b(bike|service|oil|chain|tyre|brake|helmet|mechanic)\b/i.test(line)) {
+      category = 'Bike Maintenance';
+    } else if (/\b(trip|hotel|homestay|flight|resort|holiday|goa|coorg|chikmagalur)\b/i.test(line)) {
+      category = 'Trips & Holidays';
+    } else if (/\b(uber|ola|rapido|metro|auto|bus|train|irctc|toll|commute)\b/i.test(line)) {
+      category = 'Travel & Commute';
+    }
+
+    results.push({
+      target: 'otherExpenses',
+      summary: `${category}: ${line.slice(0, 32)} (${formatINR(amount)})`,
+      payload: {
+        title: line.replace(/(?:₹|rs\.?|inr)\s*[0-9,.]+/gi, '').replace(/\b20\d{2}-\d{2}-\d{2}\b/, '').trim() || category,
+        category,
+        amount,
+        date,
+        notes: 'Imported via Smart Paste',
+      },
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Item-level two-way merge across collections so offline edits on PC and APK never overwrite each other.
+ * Uses per-item updatedAt (falling back to parent ledger updatedAt) and honors deletedAt tombstones.
+ * @param {object} localLedger
+ * @param {object} remoteLedger
+ */
+export function mergeLedgers(localLedger, remoteLedger) {
+  const localTs = localLedger?.meta?.updatedAt || new Date(0).toISOString();
+  const remoteTs = remoteLedger?.meta?.updatedAt || new Date(0).toISOString();
+  const preferRemoteProfile = Date.parse(remoteTs) >= Date.parse(localTs);
+
+  const collections = [
+    'loans',
+    'productEmis',
+    'creditCardBills',
+    'rents',
+    'premiums',
+    'savingsAccounts',
+    'investments',
+    'quickCommerceOrders',
+    'otherExpenses',
+    'friendTransactions',
+  ];
+
+  const merged = {
+    meta: {
+      isSampleData: Boolean(localLedger?.meta?.isSampleData && remoteLedger?.meta?.isSampleData),
+      updatedAt:
+        Date.parse(remoteTs) > Date.parse(localTs) ? remoteTs : localTs,
+    },
+    profile: preferRemoteProfile
+      ? { ...(localLedger?.profile || {}), ...(remoteLedger?.profile || {}) }
+      : { ...(remoteLedger?.profile || {}), ...(localLedger?.profile || {}) },
+  };
+
+  for (const col of collections) {
+    const map = new Map();
+    const localItems = localLedger?.[col] || [];
+    const remoteItems = remoteLedger?.[col] || [];
+
+    for (const item of localItems) {
+      if (!item?.id) continue;
+      map.set(item.id, { item, ts: Date.parse(item.deletedAt || item.updatedAt || localTs) || 0 });
+    }
+    for (const item of remoteItems) {
+      if (!item?.id) continue;
+      const rTs = Date.parse(item.deletedAt || item.updatedAt || remoteTs) || 0;
+      const existing = map.get(item.id);
+      if (!existing || rTs >= existing.ts) {
+        map.set(item.id, { item, ts: rTs });
+      }
+    }
+    merged[col] = Array.from(map.values()).map((x) => x.item);
+  }
+
+  return merged;
 }

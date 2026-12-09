@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ClipboardPaste, Moon, Plus, ShoppingBag, Trash2, Utensils, Zap } from 'lucide-react';
+import { ClipboardPaste, Moon, Pencil, Plus, ShoppingBag, Trash2, Utensils, Zap } from 'lucide-react';
 import { computeQuickCommerceSummary, formatINR } from '../../shared/financeEngine';
 import { api } from '../api/client';
 import type {
@@ -14,6 +14,11 @@ interface Props {
   ledger: Ledger;
   report: FinancialReport;
   onAdd: <T extends object>(collection: CollectionName, item: T) => Promise<void>;
+  onUpdate: <T extends object>(
+    collection: CollectionName,
+    id: string,
+    patch: Partial<T>
+  ) => Promise<void>;
   onBulkAdd: (items: Array<Omit<QuickCommerceOrderItem, 'id'>>) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
 }
@@ -22,12 +27,14 @@ export const QuickCommerceTab: React.FC<Props> = ({
   ledger,
   report,
   onAdd,
+  onUpdate,
   onBulkAdd,
   onDelete,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>(report.activeMonth);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL');
   const [showImport, setShowImport] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<QuickCommerceOrderItem | null>(null);
   const [pasteText, setPasteText] = useState(
     'Swiggy - Dominoz Pizza - ₹520 - 2026-12-08\nZepto - Groceries Milk & Bread - ₹390 - 2026-12-09\nSwiggy Instamart | Late night chocolate & ice cream | 310'
   );
@@ -43,25 +50,45 @@ export const QuickCommerceTab: React.FC<Props> = ({
     isLateNight: false,
   });
 
+  const activeOrders = useMemo(
+    () => ledger.quickCommerceOrders.filter((o) => !o.deletedAt),
+    [ledger.quickCommerceOrders]
+  );
+
   const availableMonths = useMemo(() => {
     const set = new Set<string>([report.activeMonth]);
-    for (const o of ledger.quickCommerceOrders) {
+    for (const o of activeOrders) {
       if (o.date?.length >= 7) set.add(o.date.slice(0, 7));
     }
     return Array.from(set).sort().reverse();
-  }, [ledger.quickCommerceOrders, report.activeMonth]);
+  }, [activeOrders, report.activeMonth]);
 
   const monthSummary = useMemo(
-    () => computeQuickCommerceSummary(ledger.quickCommerceOrders, selectedMonth || undefined),
-    [ledger.quickCommerceOrders, selectedMonth]
+    () => computeQuickCommerceSummary(activeOrders, selectedMonth || undefined),
+    [activeOrders, selectedMonth]
   );
 
   const visibleOrders = useMemo(() => {
-    return ledger.quickCommerceOrders
+    return activeOrders
       .filter((o) => (!selectedMonth ? true : o.date.startsWith(selectedMonth)))
       .filter((o) => (platformFilter === 'ALL' ? true : o.platform === platformFilter))
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [ledger.quickCommerceOrders, selectedMonth, platformFilter]);
+  }, [activeOrders, selectedMonth, platformFilter]);
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder) return;
+    await onUpdate<QuickCommerceOrderItem>('quickCommerceOrders', editingOrder.id, {
+      platform: editingOrder.platform,
+      title: editingOrder.title.trim(),
+      category: editingOrder.category,
+      amount: Number(editingOrder.amount) || 0,
+      feesAndTip: Number(editingOrder.feesAndTip) || 0,
+      date: editingOrder.date,
+      isLateNight: editingOrder.isLateNight || editingOrder.category === 'Late-Night Impulse',
+    });
+    setEditingOrder(null);
+  };
 
   const handleAddOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -432,13 +459,22 @@ export const QuickCommerceTab: React.FC<Props> = ({
                     <td data-label="Fees" className="tabular muted-sm">
                       {formatINR(order.feesAndTip)}
                     </td>
-                    <td data-label="Remove">
-                      <button
-                        className="icon-btn-danger"
-                        onClick={() => onDelete('quickCommerceOrders', order.id)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                    <td data-label="Actions">
+                      <div className="row-actions">
+                        <button
+                          className="icon-btn"
+                          title="Edit order"
+                          onClick={() => setEditingOrder({ ...order })}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          className="icon-btn-danger"
+                          onClick={() => onDelete('quickCommerceOrders', order.id)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -447,6 +483,105 @@ export const QuickCommerceTab: React.FC<Props> = ({
           </div>
         )}
       </section>
+
+      {editingOrder && (
+        <div className="modal-backdrop" onClick={() => setEditingOrder(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <form onSubmit={handleSaveEdit} className="modal-form">
+              <h3>Edit Swiggy / Zepto Order</h3>
+              <div className="form-row-2">
+                <label>
+                  Platform
+                  <select
+                    value={editingOrder.platform}
+                    onChange={(e) =>
+                      setEditingOrder({
+                        ...editingOrder,
+                        platform: e.target.value as QuickCommerceOrderItem['platform'],
+                      })
+                    }
+                  >
+                    <option value="Swiggy Food">Swiggy Food</option>
+                    <option value="Swiggy Instamart">Swiggy Instamart</option>
+                    <option value="Zepto">Zepto</option>
+                  </select>
+                </label>
+                <label>
+                  Category
+                  <select
+                    value={editingOrder.category}
+                    onChange={(e) =>
+                      setEditingOrder({
+                        ...editingOrder,
+                        category: e.target.value as QuickCommerceOrderItem['category'],
+                      })
+                    }
+                  >
+                    <option value="Meals / Restaurant">Meals / Restaurant</option>
+                    <option value="Groceries & Essentials">Groceries &amp; Essentials</option>
+                    <option value="Snacks & Cravings">Snacks &amp; Cravings</option>
+                    <option value="Coffee / Beverages">Coffee / Beverages</option>
+                    <option value="Late-Night Impulse">Late-Night Impulse</option>
+                  </select>
+                </label>
+              </div>
+              <label>
+                Order Description
+                <input
+                  required
+                  value={editingOrder.title}
+                  onChange={(e) => setEditingOrder({ ...editingOrder, title: e.target.value })}
+                />
+              </label>
+              <div className="form-row-3">
+                <label>
+                  Amount (₹)
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    value={editingOrder.amount}
+                    onChange={(e) =>
+                      setEditingOrder({ ...editingOrder, amount: Number(e.target.value) || 0 })
+                    }
+                  />
+                </label>
+                <label>
+                  Fees &amp; Tip (₹)
+                  <input
+                    type="number"
+                    min="0"
+                    value={editingOrder.feesAndTip}
+                    onChange={(e) =>
+                      setEditingOrder({ ...editingOrder, feesAndTip: Number(e.target.value) || 0 })
+                    }
+                  />
+                </label>
+                <label>
+                  Date
+                  <input
+                    type="date"
+                    value={editingOrder.date}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, date: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setEditingOrder(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary">
+                  Update Order
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

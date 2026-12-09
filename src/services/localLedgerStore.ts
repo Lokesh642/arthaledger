@@ -9,12 +9,39 @@ import type {
 } from '../types/finance';
 
 const LEDGER_STORAGE_KEY = 'arthaledger_ledger_v1';
+const SNAPSHOT_STORAGE_KEY = 'arthaledger_undo_snapshot_v1';
 
 function uid(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
   }
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function saveUndoSnapshot(reason: string, ledger: Ledger): void {
+  try {
+    localStorage.setItem(
+      SNAPSHOT_STORAGE_KEY,
+      JSON.stringify({
+        reason,
+        savedAt: new Date().toISOString(),
+        ledger,
+      })
+    );
+  } catch {
+    // ignore quota issues
+  }
+}
+
+export function getUndoSnapshotInfo(): { reason: string; savedAt: string } | null {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.ledger ? { reason: parsed.reason, savedAt: parsed.savedAt } : null;
+  } catch {
+    return null;
+  }
 }
 
 export function readLocalLedger(): Ledger {
@@ -52,7 +79,10 @@ export function writeLocalLedger(ledger: Ledger, stampUpdated = true): Ledger {
   return next;
 }
 
-export function buildResponse(ledger: Ledger, month?: string): { ledger: Ledger; report: FinancialReport } {
+export function buildResponse(
+  ledger: Ledger,
+  month?: string
+): { ledger: Ledger; report: FinancialReport } {
   return {
     ledger,
     report: computeFinancialReport(ledger, { month }),
@@ -65,8 +95,22 @@ export const localLedgerStore = {
     return buildResponse(ledger, month);
   },
 
-  replaceLedger(nextLedger: Ledger, stampUpdated = false) {
+  replaceLedger(nextLedger: Ledger, stampUpdated = false, snapshotReason?: string) {
+    if (snapshotReason) {
+      saveUndoSnapshot(snapshotReason, readLocalLedger());
+    }
     const saved = writeLocalLedger(nextLedger, stampUpdated);
+    return buildResponse(saved);
+  },
+
+  undoLastSnapshot() {
+    const raw = localStorage.getItem(SNAPSHOT_STORAGE_KEY);
+    if (!raw) {
+      throw new Error('No undo snapshot available');
+    }
+    const parsed = JSON.parse(raw) as { ledger: Ledger };
+    localStorage.removeItem(SNAPSHOT_STORAGE_KEY);
+    const saved = writeLocalLedger(parsed.ledger, true);
     return buildResponse(saved);
   },
 
@@ -82,10 +126,14 @@ export const localLedgerStore = {
 
   addItem<T extends object>(collection: CollectionName, item: T) {
     const current = readLocalLedger();
-    const list = (current[collection] || []) as unknown as Array<T & { id: string }>;
+    const now = new Date().toISOString();
+    const list = (current[collection] || []) as unknown as Array<
+      T & { id: string; updatedAt?: string }
+    >;
     const newItem = {
       ...item,
       id: (item as { id?: string }).id || uid(collection.slice(0, 4)),
+      updatedAt: now,
     };
     const saved = writeLocalLedger({
       ...current,
@@ -97,12 +145,15 @@ export const localLedgerStore = {
 
   updateItem<T extends object>(collection: CollectionName, id: string, patch: Partial<T>) {
     const current = readLocalLedger();
-    const list = [...((current[collection] || []) as unknown as Array<T & { id: string }>)];
+    const now = new Date().toISOString();
+    const list = [
+      ...((current[collection] || []) as unknown as Array<T & { id: string; updatedAt?: string }>),
+    ];
     const idx = list.findIndex((x) => x.id === id);
     if (idx === -1) {
       throw new Error('Item not found');
     }
-    const updated = { ...list[idx], ...patch, id };
+    const updated = { ...list[idx], ...patch, id, updatedAt: now };
     list[idx] = updated;
     const saved = writeLocalLedger({
       ...current,
@@ -114,12 +165,16 @@ export const localLedgerStore = {
 
   deleteItem(collection: CollectionName, id: string) {
     const current = readLocalLedger();
-    const list = (current[collection] || []) as Array<{ id: string }>;
-    const filtered = list.filter((x) => x.id !== id);
+    const now = new Date().toISOString();
+    const list = (current[collection] || []) as Array<{ id: string; deletedAt?: string; updatedAt?: string }>;
+    // Keep soft-delete tombstone for 30 days so Drive merge removes it across devices too
+    const nextList = list.map((x) =>
+      x.id === id ? { ...x, deletedAt: now, updatedAt: now } : x
+    );
     const saved = writeLocalLedger({
       ...current,
       meta: { ...(current.meta || {}), isSampleData: false },
-      [collection]: filtered,
+      [collection]: nextList,
     });
     return buildResponse(saved);
   },
@@ -130,6 +185,7 @@ export const localLedgerStore = {
 
   bulkAddQuickCommerce(items: Array<Omit<QuickCommerceOrderItem, 'id'>>) {
     const current = readLocalLedger();
+    const now = new Date().toISOString();
     const created: QuickCommerceOrderItem[] = items.map((item) => ({
       id: uid('qc'),
       platform: item.platform || 'Swiggy Food',
@@ -139,6 +195,7 @@ export const localLedgerStore = {
       feesAndTip: Number(item.feesAndTip) || 0,
       date: item.date || new Date().toISOString().slice(0, 10),
       isLateNight: Boolean(item.isLateNight),
+      updatedAt: now,
     }));
     const saved = writeLocalLedger({
       ...current,
@@ -149,6 +206,7 @@ export const localLedgerStore = {
   },
 
   resetLedger(mode: 'sample' | 'empty') {
+    saveUndoSnapshot(`Before ${mode === 'empty' ? 'Start Fresh' : 'Load Sample'}`, readLocalLedger());
     const next = (mode === 'empty' ? createEmptyLedger() : createSampleLedger()) as Ledger;
     const saved = writeLocalLedger(next, mode === 'empty');
     return buildResponse(saved);
@@ -158,6 +216,7 @@ export const localLedgerStore = {
     if (!payload || typeof payload !== 'object' || !payload.profile) {
       throw new Error('Invalid ledger JSON payload');
     }
+    saveUndoSnapshot('Before JSON Import', readLocalLedger());
     const base = createEmptyLedger() as Ledger;
     const merged: Ledger = {
       ...base,

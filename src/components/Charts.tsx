@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatINR } from '../../shared/financeEngine';
+import type { MonthlyTrendPoint } from '../../shared/financeEngine';
 
 interface GaugeProps {
   score: number;
@@ -210,6 +211,108 @@ export const CashflowAllocationBar: React.FC<CashflowBarProps> = ({
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+};
+
+interface TrendChartProps {
+  points: MonthlyTrendPoint[];
+}
+
+export const MonthlyTrendChart: React.FC<TrendChartProps> = ({ points }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  if (!points || points.length === 0) {
+    return <div className="empty-chart">No trend data yet</div>;
+  }
+
+  const maxVal = Math.max(
+    1,
+    ...points.map((p) =>
+      Math.max(p.income, p.liabilities + p.foodDelivery + p.otherExpenses + p.sips)
+    )
+  );
+
+  const active = hoverIdx !== null ? points[hoverIdx] : points[points.length - 1];
+
+  return (
+    <div className="trend-chart-wrap">
+      <div className="trend-bars-grid">
+        {points.map((pt, idx) => {
+          const totalOut = pt.liabilities + pt.foodDelivery + pt.otherExpenses + pt.sips;
+          const outH = (totalOut / maxVal) * 100;
+          const incH = (pt.income / maxVal) * 100;
+          const isHovered = hoverIdx === idx;
+          return (
+            <div
+              key={pt.month}
+              className={`trend-col ${isHovered ? 'is-active' : ''}`}
+              onMouseEnter={() => setHoverIdx(idx)}
+              onMouseLeave={() => setHoverIdx(null)}
+            >
+              <div className="trend-bar-stage">
+                <div
+                  className="trend-income-marker"
+                  style={{ bottom: `${incH}%` }}
+                  title={`Income: ${formatINR(pt.income)}`}
+                />
+                <div className="trend-stacked-bar" style={{ height: `${outH}%` }}>
+                  {pt.liabilities > 0 && (
+                    <div
+                      className="tb-seg"
+                      style={{
+                        flexGrow: pt.liabilities,
+                        backgroundColor: '#e11d48',
+                      }}
+                    />
+                  )}
+                  {pt.otherExpenses > 0 && (
+                    <div
+                      className="tb-seg"
+                      style={{
+                        flexGrow: pt.otherExpenses,
+                        backgroundColor: '#a855f7',
+                      }}
+                    />
+                  )}
+                  {pt.foodDelivery > 0 && (
+                    <div
+                      className="tb-seg"
+                      style={{
+                        flexGrow: pt.foodDelivery,
+                        backgroundColor: '#f97316',
+                      }}
+                    />
+                  )}
+                  {pt.sips > 0 && (
+                    <div
+                      className="tb-seg"
+                      style={{
+                        flexGrow: pt.sips,
+                        backgroundColor: '#10b981',
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+              <span className="trend-month-label">{pt.label}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="trend-hover-summary tabular">
+        <span>
+          <strong>{active.label} ({active.month})</strong>
+        </span>
+        <span>Liabilities {formatINR(active.liabilities)}</span>
+        <span>Bike/Travel {formatINR(active.otherExpenses)}</span>
+        <span>Swiggy/Zepto {formatINR(active.foodDelivery)}</span>
+        <span>SIPs {formatINR(active.sips)}</span>
+        <span className={active.surplus >= 0 ? 'text-emerald' : 'text-rose'}>
+          Surplus {formatINR(active.surplus)}
+        </span>
       </div>
     </div>
   );

@@ -1,5 +1,12 @@
+import { parseUniversalStatementText } from '../../shared/financeEngine';
 import { localLedgerStore } from '../services/localLedgerStore';
-import type { CollectionName, FinancialReport, Ledger, QuickCommerceOrderItem, UserProfile } from '../types/finance';
+import type {
+  CollectionName,
+  FinancialReport,
+  Ledger,
+  QuickCommerceOrderItem,
+  UserProfile,
+} from '../types/finance';
 
 export interface LedgerResponse {
   ledger: Ledger;
@@ -10,8 +17,14 @@ export const api = {
   getLedger: async (month?: string): Promise<LedgerResponse> =>
     localLedgerStore.getLedger(month),
 
-  replaceLedger: async (ledger: Ledger, stampUpdated = false): Promise<LedgerResponse> =>
-    localLedgerStore.replaceLedger(ledger, stampUpdated),
+  replaceLedger: async (
+    ledger: Ledger,
+    stampUpdated = false,
+    snapshotReason?: string
+  ): Promise<LedgerResponse> =>
+    localLedgerStore.replaceLedger(ledger, stampUpdated, snapshotReason),
+
+  undoLastSnapshot: async (): Promise<LedgerResponse> => localLedgerStore.undoLastSnapshot(),
 
   updateProfile: async (profile: Partial<UserProfile>): Promise<LedgerResponse> =>
     localLedgerStore.updateProfile(profile),
@@ -25,11 +38,15 @@ export const api = {
   deleteItem: async (collection: CollectionName, id: string): Promise<LedgerResponse> =>
     localLedgerStore.deleteItem(collection, id),
 
-  parseQuickCommerce: async (text: string) =>
-    localLedgerStore.parseQuickCommerce(text),
+  parseQuickCommerce: async (text: string) => localLedgerStore.parseQuickCommerce(text),
 
-  bulkAddQuickCommerce: async (items: Array<Omit<QuickCommerceOrderItem, 'id'>>): Promise<LedgerResponse> =>
-    localLedgerStore.bulkAddQuickCommerce(items),
+  parseUniversalStatement: async (text: string) => ({
+    items: parseUniversalStatementText(text),
+  }),
+
+  bulkAddQuickCommerce: async (
+    items: Array<Omit<QuickCommerceOrderItem, 'id'>>
+  ): Promise<LedgerResponse> => localLedgerStore.bulkAddQuickCommerce(items),
 
   resetLedger: async (mode: 'sample' | 'empty'): Promise<LedgerResponse> =>
     localLedgerStore.resetLedger(mode),

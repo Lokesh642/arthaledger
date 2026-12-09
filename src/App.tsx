@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import {
   BarChart3,
+  Bell,
   Bike,
   Cloud,
   CreditCard,
   Download,
   LayoutDashboard,
+  Lock,
   Palette,
   RefreshCw,
   RotateCcw,
   Sparkles,
   TrendingUp,
+  Undo2,
   Upload,
   User,
   Users,
@@ -25,11 +30,16 @@ import { GoogleDriveModal } from './components/GoogleDriveModal';
 import { InvestmentsTab } from './components/InvestmentsTab';
 import { LiabilitiesTab } from './components/LiabilitiesTab';
 import { OverviewTab } from './components/OverviewTab';
+import { hashPin, PinLockOverlay } from './components/PinLockOverlay';
+import { QuickAddFab } from './components/QuickAddFab';
 import {
   getDriveAuthState,
   getDriveConfig,
   syncLedgerWithDrive,
+  trySilentSync,
 } from './services/googleDriveSync';
+import { getUndoSnapshotInfo } from './services/localLedgerStore';
+import { syncDueDateNotifications } from './services/notifications';
 import type {
   ActiveTab,
   CollectionName,
@@ -46,21 +56,31 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [unlocked, setUnlocked] = useState(false);
+
   const [incomeModalOpen, setIncomeModalOpen] = useState(false);
   const [salaryInput, setSalaryInput] = useState('');
   const [otherIncomeInput, setOtherIncomeInput] = useState('0');
   const [nameInput, setNameInput] = useState('Loki');
   const [themeInput, setThemeInput] = useState<AnimeThemeId>('naruto');
+  const [pinInput, setPinInput] = useState('');
+  const [clearPin, setClearPin] = useState(false);
+  const [notifEnabled, setNotifEnabled] = useState(true);
+
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [driveConnected, setDriveConnected] = useState(() => Boolean(getDriveAuthState()));
   const [syncingDrive, setSyncingDrive] = useState(false);
+  const [hasUndo, setHasUndo] = useState(() => Boolean(getUndoSnapshotInfo()));
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const syncTimerRef = useRef<number | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3200);
-  };
+    setTimeout(() => setToast(null), 3400);
+  }, []);
+
+  const refreshUndoFlag = () => setHasUndo(Boolean(getUndoSnapshotInfo()));
 
   const syncProfileDrafts = (l: Ledger) => {
     setSalaryInput(String(l.profile.monthlySalary ?? l.profile.monthlyIncome ?? 0));
@@ -69,7 +89,39 @@ export function App() {
     const theme = l.profile.animeTheme;
     const valid = ANIME_THEMES.some((t) => t.id === theme) ? (theme as AnimeThemeId) : 'naruto';
     setThemeInput(valid);
+    setPinInput('');
+    setClearPin(false);
+    setNotifEnabled(l.profile.notificationsEnabled !== false);
   };
+
+  const runSilentSync = useCallback(
+    async (baseLedger: Ledger) => {
+      try {
+        setSyncingDrive(true);
+        const outcome = await trySilentSync(baseLedger);
+        if (outcome && (outcome.action === 'pulled' || outcome.action === 'merged')) {
+          const refreshed = await api.replaceLedger(
+            outcome.ledger,
+            false,
+            'Before Drive Auto-Sync'
+          );
+          setLedger(refreshed.ledger);
+          setReport(refreshed.report);
+          syncProfileDrafts(refreshed.ledger);
+          refreshUndoFlag();
+          showToast(
+            outcome.action === 'merged'
+              ? 'Merged updates from Google Drive'
+              : 'Synced latest data from Google Drive'
+          );
+        }
+        setDriveConnected(Boolean(getDriveAuthState()));
+      } finally {
+        setSyncingDrive(false);
+      }
+    },
+    [showToast]
+  );
 
   const loadData = useCallback(async () => {
     try {
@@ -78,17 +130,54 @@ export function App() {
       setLedger(data.ledger);
       setReport(data.report);
       syncProfileDrafts(data.ledger);
+      refreshUndoFlag();
       setError(null);
+      if (!data.ledger.profile.securityPinHash) {
+        setUnlocked(true);
+      }
+      runSilentSync(data.ledger);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load financial data');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [runSilentSync]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Auto-sync when returning to foreground on Android APK or switching back to browser tab
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && ledger) {
+        runSilentSync(ledger);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let capHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && ledger) {
+          runSilentSync(ledger);
+        }
+      }).then((h) => {
+        capHandle = h;
+      });
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      capHandle?.remove();
+    };
+  }, [ledger, runSilentSync]);
+
+  // Keep Android local due-date notifications synced
+  useEffect(() => {
+    if (!report || !ledger) return;
+    syncDueDateNotifications(report.upcomingDues, ledger.profile.notificationsEnabled !== false);
+  }, [report, ledger]);
 
   const scheduleAutoSync = useCallback((nextLedger: Ledger) => {
     const auth = getDriveAuthState();
@@ -99,33 +188,35 @@ export function App() {
       try {
         setSyncingDrive(true);
         const outcome = await syncLedgerWithDrive(nextLedger, 'auto');
-        if (outcome.action === 'pulled') {
+        if (outcome.action === 'pulled' || outcome.action === 'merged') {
           const refreshed = await api.replaceLedger(outcome.ledger, false);
           setLedger(refreshed.ledger);
           setReport(refreshed.report);
         }
       } catch {
-        // silent background retry on next manual sync
+        // silent background retry on next sync
       } finally {
         setSyncingDrive(false);
       }
     }, 1200);
   }, []);
 
-  const handleUpdateProfile = async (patch: Partial<UserProfile>) => {
-    const res = await api.updateProfile(patch);
+  const applyResponse = (res: { ledger: Ledger; report: FinancialReport }, msg?: string) => {
     setLedger(res.ledger);
     setReport(res.report);
+    refreshUndoFlag();
     scheduleAutoSync(res.ledger);
-    showToast('Profile updated');
+    if (msg) showToast(msg);
+  };
+
+  const handleUpdateProfile = async (patch: Partial<UserProfile>) => {
+    const res = await api.updateProfile(patch);
+    applyResponse(res, 'Profile updated');
   };
 
   const handleAdd = async <T extends object>(collection: CollectionName, item: T) => {
     const res = await api.addItem(collection, item);
-    setLedger(res.ledger);
-    setReport(res.report);
-    scheduleAutoSync(res.ledger);
-    showToast('Added entry');
+    applyResponse(res, 'Saved entry');
   };
 
   const handleUpdate = async <T extends object>(
@@ -134,39 +225,41 @@ export function App() {
     patch: Partial<T>
   ) => {
     const res = await api.updateItem(collection, id, patch);
-    setLedger(res.ledger);
-    setReport(res.report);
-    scheduleAutoSync(res.ledger);
+    applyResponse(res, 'Updated entry');
   };
 
   const handleDelete = async (collection: CollectionName, id: string) => {
     const res = await api.deleteItem(collection, id);
-    setLedger(res.ledger);
-    setReport(res.report);
-    scheduleAutoSync(res.ledger);
-    showToast('Removed entry');
+    applyResponse(res, 'Removed entry');
   };
 
   const handleBulkAddQc = async (items: Array<Omit<QuickCommerceOrderItem, 'id'>>) => {
     const res = await api.bulkAddQuickCommerce(items);
-    setLedger(res.ledger);
-    setReport(res.report);
-    scheduleAutoSync(res.ledger);
-    showToast(`Imported ${items.length} orders`);
+    applyResponse(res, `Imported ${items.length} orders`);
   };
 
   const handleReset = async (mode: 'sample' | 'empty') => {
     const msg =
       mode === 'empty'
-        ? 'Clear all sample entries and start with an empty ledger?'
-        : 'Load realistic sample data? This replaces your current entries.';
+        ? 'Clear all sample entries and start with an empty ledger? (Undo will be available)'
+        : 'Load realistic sample data? (Undo will be available)';
     if (!window.confirm(msg)) return;
     const res = await api.resetLedger(mode);
-    setLedger(res.ledger);
-    setReport(res.report);
     syncProfileDrafts(res.ledger);
-    scheduleAutoSync(res.ledger);
-    showToast(mode === 'empty' ? 'Cleared ledger — ready for your data' : 'Loaded sample data');
+    applyResponse(
+      res,
+      mode === 'empty' ? 'Cleared ledger — ready for your data' : 'Loaded sample data'
+    );
+  };
+
+  const handleUndoSnapshot = async () => {
+    try {
+      const res = await api.undoLastSnapshot();
+      syncProfileDrafts(res.ledger);
+      applyResponse(res, 'Restored previous backup snapshot');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Nothing to undo');
+    }
   };
 
   const handleExport = () => {
@@ -187,9 +280,8 @@ export function App() {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const res = await api.importLedger(parsed);
-      setLedger(res.ledger);
-      setReport(res.report);
-      showToast('Imported backup successfully');
+      syncProfileDrafts(res.ledger);
+      applyResponse(res, 'Imported backup successfully');
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Invalid JSON file');
     } finally {
@@ -225,7 +317,26 @@ export function App() {
     : 'naruto';
   const userName = ledger.profile.userName || 'Loki';
 
-  const navItems: Array<{ id: ActiveTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: string }> = [
+  if (ledger.profile.securityPinHash && !unlocked) {
+    return (
+      <div className="app-shell" data-theme={activeTheme}>
+        <AnimeAuraBackdrop theme={activeTheme} />
+        <PinLockOverlay
+          expectedHash={ledger.profile.securityPinHash}
+          userName={userName}
+          onUnlock={() => setUnlocked(true)}
+        />
+      </div>
+    );
+  }
+
+  const navItems: Array<{
+    id: ActiveTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ReactNode;
+    badge?: string;
+  }> = [
     { id: 'overview', label: 'Overview', shortLabel: 'Home', icon: <LayoutDashboard size={18} /> },
     {
       id: 'liabilities',
@@ -245,7 +356,12 @@ export function App() {
       icon: <Users size={18} />,
       badge: report.friends.pendingCount > 0 ? `${report.friends.pendingCount}` : undefined,
     },
-    { id: 'investments', label: 'Salary & Wealth', shortLabel: 'Wealth', icon: <TrendingUp size={18} /> },
+    {
+      id: 'investments',
+      label: 'Salary & Wealth',
+      shortLabel: 'Wealth',
+      icon: <TrendingUp size={18} />,
+    },
     {
       id: 'advisor',
       label: 'Stability Report',
@@ -266,7 +382,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-name">ArthaLedger</div>
-            <div className="brand-sub">Personal Finance OS</div>
+            <div className="brand-sub">v4 · Personal Finance OS</div>
           </div>
         </div>
 
@@ -321,10 +437,15 @@ export function App() {
             <h1 className="page-title">
               {navItems.find((n) => n.id === activeTab)?.label}
             </h1>
-            <span className="mobile-user-sub">{userName} · ArthaLedger</span>
+            <span className="mobile-user-sub">{userName} · ArthaLedger v4</span>
           </div>
 
           <div className="topbar-actions">
+            {hasUndo && (
+              <button className="btn-outline-sm" onClick={handleUndoSnapshot}>
+                <Undo2 size={13} /> Undo
+              </button>
+            )}
             {ledger.meta?.isSampleData ? (
               <div className="sample-pill">
                 <span>Sample data</span>
@@ -381,7 +502,9 @@ export function App() {
             <ExpensesTab
               ledger={ledger}
               report={report}
+              onUpdateProfile={handleUpdateProfile}
               onAdd={handleAdd}
+              onUpdate={handleUpdate}
               onBulkAddQc={handleBulkAddQc}
               onDelete={handleDelete}
             />
@@ -401,6 +524,7 @@ export function App() {
               report={report}
               onUpdateProfile={handleUpdateProfile}
               onAdd={handleAdd}
+              onUpdate={handleUpdate}
               onDelete={handleDelete}
             />
           )}
@@ -408,27 +532,35 @@ export function App() {
         </main>
       </div>
 
-      {/* Quick Profile, Salary & Anime Theme Modal */}
+      {/* Quick Profile, Salary, Security PIN & Anime Theme Modal */}
       {incomeModalOpen && (
         <div className="modal-backdrop" onClick={() => setIncomeModalOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <form
               className="modal-form"
               onSubmit={async (e) => {
                 e.preventDefault();
                 const sal = Number(salaryInput) || 0;
                 const oth = Number(otherIncomeInput) || 0;
-                await handleUpdateProfile({
+                const patch: Partial<UserProfile> = {
                   userName: nameInput.trim() || 'Loki',
                   animeTheme: themeInput,
                   monthlySalary: sal,
                   otherMonthlyIncome: oth,
                   monthlyIncome: sal + oth,
-                });
+                  notificationsEnabled: notifEnabled,
+                };
+                if (clearPin) {
+                  patch.securityPinHash = '';
+                } else if (/^\d{4}$/.test(pinInput)) {
+                  patch.securityPinHash = await hashPin(pinInput);
+                  setUnlocked(true);
+                }
+                await handleUpdateProfile(patch);
                 setIncomeModalOpen(false);
               }}
             >
-              <h3>Profile, Salary &amp; Anime Theme</h3>
+              <h3>Profile, Salary, Security &amp; Anime Aura</h3>
               <label>
                 Your Name
                 <input
@@ -459,6 +591,46 @@ export function App() {
                   />
                 </label>
               </div>
+
+              <div className="form-row-2">
+                <label>
+                  <span>
+                    <Lock size={12} style={{ verticalAlign: 'middle' }} /> 4-Digit App PIN (
+                    {ledger.profile.securityPinHash ? 'Set' : 'Off'})
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder={ledger.profile.securityPinHash ? '•••• (leave blank)' : 'e.g. 1234'}
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  />
+                </label>
+                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 6 }}>
+                  {ledger.profile.securityPinHash && (
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={clearPin}
+                        onChange={(e) => setClearPin(e.target.checked)}
+                      />
+                      <span>Remove PIN lock</span>
+                    </label>
+                  )}
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={notifEnabled}
+                      onChange={(e) => setNotifEnabled(e.target.checked)}
+                    />
+                    <span>
+                      <Bell size={12} style={{ verticalAlign: 'middle' }} /> Bill reminders
+                    </span>
+                  </label>
+                </div>
+              </div>
+
               <div className="theme-picker-block">
                 <span className="theme-picker-label">
                   <Palette size={14} /> Anime Visual Aura
@@ -508,14 +680,17 @@ export function App() {
         onClose={() => setDriveModalOpen(false)}
         onAuthChanged={() => setDriveConnected(Boolean(getDriveAuthState()))}
         onSyncComplete={async (nextLedger, message) => {
-          const res = await api.replaceLedger(nextLedger, false);
+          const res = await api.replaceLedger(nextLedger, false, 'Before Manual Drive Sync');
           setLedger(res.ledger);
           setReport(res.report);
           syncProfileDrafts(res.ledger);
+          refreshUndoFlag();
           setDriveConnected(Boolean(getDriveAuthState()));
           showToast(message);
         }}
       />
+
+      <QuickAddFab onAdd={handleAdd} onAfterBulk={(msg) => showToast(msg)} />
 
       {/* Mobile Bottom Navigation (APK & Small Screens) */}
       <nav className="mobile-bottom-nav no-print">

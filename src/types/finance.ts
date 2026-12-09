@@ -4,6 +4,12 @@ export type { FinancialReport };
 
 export type AnimeThemeId = 'naruto' | 'onepiece' | 'aot' | 'deathnote' | 'vinland' | 'daylight';
 
+export interface CategoryBudgets {
+  quickCommerce?: number;
+  bikeAndFuel?: number;
+  travelAndTrips?: number;
+}
+
 export interface UserProfile {
   userName?: string;
   animeTheme?: AnimeThemeId;
@@ -14,9 +20,18 @@ export interface UserProfile {
   liquidSavings: number;
   monthlySavingsGoal: number;
   targetEmergencyMonths: number;
+  categoryBudgets?: CategoryBudgets;
+  nextServiceIntervalKm?: number;
+  securityPinHash?: string;
+  notificationsEnabled?: boolean;
 }
 
-export interface LoanItem {
+export interface SyncMetaFields {
+  updatedAt?: string;
+  deletedAt?: string;
+}
+
+export interface LoanItem extends SyncMetaFields {
   id: string;
   name: string;
   loanType: 'Home' | 'Car' | 'Personal' | 'Education' | 'Other';
@@ -29,7 +44,7 @@ export interface LoanItem {
   dueDay: number;
 }
 
-export interface ProductEmiItem {
+export interface ProductEmiItem extends SyncMetaFields {
   id: string;
   productName: string;
   merchantOrLender: string;
@@ -45,11 +60,12 @@ export interface ProductEmiItem {
   dueDay: number;
 }
 
-export interface CreditCardBillItem {
+export interface CreditCardBillItem extends SyncMetaFields {
   id: string;
   cardName: string;
   statementAmount: number;
   minimumDue: number;
+  creditLimit?: number;
   billingMonth: string;
   dueDate: string;
   isPaid: boolean;
@@ -57,7 +73,7 @@ export interface CreditCardBillItem {
   apr: number;
 }
 
-export interface RentItem {
+export interface RentItem extends SyncMetaFields {
   id: string;
   label: string;
   monthlyAmount: number;
@@ -65,7 +81,7 @@ export interface RentItem {
   securityDeposit: number;
 }
 
-export interface PremiumItem {
+export interface PremiumItem extends SyncMetaFields {
   id: string;
   policyName: string;
   category: 'Health' | 'Term Life' | 'Motor' | 'Endowment/ULIP' | 'Other';
@@ -74,7 +90,7 @@ export interface PremiumItem {
   nextDueDate: string;
 }
 
-export interface SavingsAccountItem {
+export interface SavingsAccountItem extends SyncMetaFields {
   id: string;
   accountName: string;
   bucketType: 'Emergency Fund' | 'Bank Savings' | 'Goal Savings' | 'Cash';
@@ -83,7 +99,7 @@ export interface SavingsAccountItem {
   interestRate: number;
 }
 
-export interface InvestmentItem {
+export interface InvestmentItem extends SyncMetaFields {
   id: string;
   name: string;
   category:
@@ -99,7 +115,7 @@ export interface InvestmentItem {
   expectedAnnualReturn: number;
 }
 
-export interface QuickCommerceOrderItem {
+export interface QuickCommerceOrderItem extends SyncMetaFields {
   id: string;
   platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto';
   title: string;
@@ -115,7 +131,7 @@ export interface QuickCommerceOrderItem {
   isLateNight: boolean;
 }
 
-export interface OtherExpenseItem {
+export interface OtherExpenseItem extends SyncMetaFields {
   id: string;
   title: string;
   category:
@@ -128,12 +144,14 @@ export interface OtherExpenseItem {
   amount: number;
   date: string;
   notes?: string;
+  odometerKm?: number;
+  isRecurring?: boolean;
 }
 
-export interface FriendLedgerItem {
+export interface FriendLedgerItem extends SyncMetaFields {
   id: string;
   friendName: string;
-  direction: 'give' | 'owe'; // 'give' = you paid/lent -> Get Back; 'owe' = you owe friend -> Give Back
+  direction: 'give' | 'owe';
   amount: number;
   reason: string;
   date: string;

@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
+import { mergeLedgers } from '../../shared/financeEngine';
 import type { Ledger } from '../types/finance';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email';
@@ -27,7 +28,7 @@ export interface DriveAuthState {
 }
 
 export interface SyncOutcome {
-  action: 'pulled' | 'pushed' | 'up-to-date';
+  action: 'pulled' | 'pushed' | 'merged' | 'up-to-date';
   ledger: Ledger;
   fileId: string;
   syncedAt: string;
@@ -475,22 +476,56 @@ export async function syncLedgerWithDrive(
   const localIsUntouchedSample = Boolean(localLedger.meta?.isSampleData);
   const remoteHasRealData = !remoteLedger.meta?.isSampleData;
 
-  const shouldPull =
-    direction === 'pull' ||
-    (direction === 'auto' && ((localIsUntouchedSample && remoteHasRealData) || remoteTs > localTs + 1000));
-
-  if (shouldPull) {
+  if (direction === 'pull' || (direction === 'auto' && localIsUntouchedSample && remoteHasRealData)) {
     saveDriveAuthState({ ...auth, driveFileId: remoteFile.id, lastSyncedAt: nowIso });
     return { action: 'pulled', ledger: remoteLedger, fileId: remoteFile.id, syncedAt: nowIso };
   }
 
-  const shouldPush = direction === 'push' || (direction === 'auto' && localTs > remoteTs + 1000);
-  if (shouldPush) {
+  if (direction === 'push') {
     const uploaded = await uploadFileJson(auth.accessToken, localLedger, remoteFile.id);
     saveDriveAuthState({ ...auth, driveFileId: uploaded.id, lastSyncedAt: nowIso });
     return { action: 'pushed', ledger: localLedger, fileId: uploaded.id, syncedAt: nowIso };
   }
 
+  // Smart item-level two-way merge for 'auto'
+  const merged = mergeLedgers(localLedger, remoteLedger) as Ledger;
+  const localStr = JSON.stringify(localLedger);
+  const remoteStr = JSON.stringify(remoteLedger);
+  const mergedStr = JSON.stringify(merged);
+
+  if (mergedStr !== remoteStr) {
+    const uploaded = await uploadFileJson(auth.accessToken, merged, remoteFile.id);
+    saveDriveAuthState({ ...auth, driveFileId: uploaded.id, lastSyncedAt: nowIso });
+    return {
+      action: mergedStr !== localStr ? 'merged' : 'pushed',
+      ledger: merged,
+      fileId: uploaded.id,
+      syncedAt: nowIso,
+    };
+  }
+
+  if (mergedStr !== localStr || remoteTs > localTs + 1000) {
+    saveDriveAuthState({ ...auth, driveFileId: remoteFile.id, lastSyncedAt: nowIso });
+    return { action: 'pulled', ledger: merged, fileId: remoteFile.id, syncedAt: nowIso };
+  }
+
   saveDriveAuthState({ ...auth, driveFileId: remoteFile.id, lastSyncedAt: nowIso });
   return { action: 'up-to-date', ledger: localLedger, fileId: remoteFile.id, syncedAt: nowIso };
+}
+
+/**
+ * Silent background sync on app startup or foreground resume without prompting login popups.
+ */
+export async function trySilentSync(localLedger: Ledger): Promise<SyncOutcome | null> {
+  const auth = getDriveAuthState();
+  const cfg = getDriveConfig();
+  if (!auth || !cfg.autoSync) return null;
+  if (Date.now() >= auth.expiresAt && !(isNativeAndroid() && auth.refreshToken)) {
+    return null;
+  }
+  try {
+    return await syncLedgerWithDrive(localLedger, 'auto');
+  } catch {
+    return null;
+  }
 }

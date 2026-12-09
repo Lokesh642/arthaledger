@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Plus, Trash2, Users } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { formatINR } from '../../shared/financeEngine';
 import type { CollectionName, FinancialReport, FriendLedgerItem, Ledger } from '../types/finance';
 
@@ -13,8 +13,12 @@ interface Props {
 
 export const FriendsTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, onDelete }) => {
   const { friends } = report;
-  const transactions = ledger.friendTransactions || [];
+  const transactions = useMemo(
+    () => (ledger.friendTransactions || []).filter((t) => !t.deletedAt),
+    [ledger.friendTransactions]
+  );
   const [statusFilter, setStatusFilter] = useState<'pending' | 'settled' | 'all'>('pending');
+  const [editingTx, setEditingTx] = useState<FriendLedgerItem | null>(null);
 
   const [form, setForm] = useState({
     friendName: '',
@@ -43,6 +47,20 @@ export const FriendsTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, o
       status: 'pending',
     });
     setForm({ ...form, friendName: '', amount: '', reason: '', dueDate: '' });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTx) return;
+    await onUpdate<FriendLedgerItem>('friendTransactions', editingTx.id, {
+      friendName: editingTx.friendName.trim(),
+      direction: editingTx.direction,
+      amount: Number(editingTx.amount) || 0,
+      reason: editingTx.reason.trim(),
+      date: editingTx.date,
+      dueDate: editingTx.dueDate || undefined,
+    });
+    setEditingTx(null);
   };
 
   const handleSettleWithFriend = async (friendName: string) => {
@@ -312,13 +330,22 @@ export const FriendsTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, o
                         {tx.status === 'settled' ? 'Settled ✓' : 'Mark Settled'}
                       </button>
                     </td>
-                    <td data-label="Remove">
-                      <button
-                        className="icon-btn-danger"
-                        onClick={() => onDelete('friendTransactions', tx.id)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                    <td data-label="Actions">
+                      <div className="row-actions">
+                        <button
+                          className="icon-btn"
+                          title="Edit entry"
+                          onClick={() => setEditingTx({ ...tx })}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          className="icon-btn-danger"
+                          onClick={() => onDelete('friendTransactions', tx.id)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -327,6 +354,86 @@ export const FriendsTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, o
           </div>
         )}
       </section>
+
+      {editingTx && (
+        <div className="modal-backdrop" onClick={() => setEditingTx(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <form onSubmit={handleSaveEdit} className="modal-form">
+              <h3>Edit Friend Entry</h3>
+              <div className="form-row-2">
+                <label>
+                  Friend&apos;s Name
+                  <input
+                    required
+                    value={editingTx.friendName}
+                    onChange={(e) => setEditingTx({ ...editingTx, friendName: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Type
+                  <select
+                    value={editingTx.direction}
+                    onChange={(e) =>
+                      setEditingTx({ ...editingTx, direction: e.target.value as 'give' | 'owe' })
+                    }
+                  >
+                    <option value="give">I Paid / Lent (To Get Back)</option>
+                    <option value="owe">Friend Paid (To Give Back)</option>
+                  </select>
+                </label>
+              </div>
+              <div className="form-row-2">
+                <label>
+                  Amount (₹)
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    value={editingTx.amount}
+                    onChange={(e) =>
+                      setEditingTx({ ...editingTx, amount: Number(e.target.value) || 0 })
+                    }
+                  />
+                </label>
+                <label>
+                  Reason
+                  <input
+                    required
+                    value={editingTx.reason}
+                    onChange={(e) => setEditingTx({ ...editingTx, reason: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="form-row-2">
+                <label>
+                  Date
+                  <input
+                    type="date"
+                    value={editingTx.date}
+                    onChange={(e) => setEditingTx({ ...editingTx, date: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Due Date (Optional)
+                  <input
+                    type="date"
+                    value={editingTx.dueDate || ''}
+                    onChange={(e) => setEditingTx({ ...editingTx, dueDate: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-ghost" onClick={() => setEditingTx(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary">
+                  Update Entry
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
