@@ -15,7 +15,9 @@ import {
   computeOtherExpensesSummary,
   computeRemainingMonths,
   computeUpcomingDueDates,
+  deduplicateImportedTransactions,
   mergeLedgers,
+  parseGmailReceiptMessage,
   parseQuickCommerceText,
   parseUniversalStatementText,
   toMonthlyPremium,
@@ -308,6 +310,106 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(items[1].payload.category, 'Fuel');
     assert.equal(items[2].target, 'friendTransactions');
     assert.equal(items[2].payload.friendName, 'Arjun');
+  });
+
+  it('parses Gmail receipts for Swiggy, Zomato, Amazon, Flipkart, Myntra, Rapido, Ola and rejects promos', () => {
+    const swiggy = parseGmailReceiptMessage({
+      id: 'm1',
+      from: 'orders@swiggy.in',
+      subject: 'Your Swiggy order #998812 delivered',
+      bodyText: 'Grand Total: ₹460 Order ID: SWG998812',
+      dateIso: '2026-11-18',
+    });
+    assert.equal(swiggy.target, 'quickCommerceOrders');
+    assert.equal(swiggy.payload.platform, 'Swiggy Food');
+    assert.equal(swiggy.payload.amount, 460);
+
+    const zomato = parseGmailReceiptMessage({
+      id: 'm2',
+      from: 'noreply@zomato.com',
+      subject: 'Your Zomato order receipt',
+      bodyText: 'Total Paid: Rs. 535.00',
+      dateIso: '2026-11-20',
+    });
+    assert.equal(zomato.payload.platform, 'Zomato');
+    assert.equal(zomato.payload.amount, 535);
+
+    const amazon = parseGmailReceiptMessage({
+      id: 'm3',
+      from: 'auto-confirm@amazon.in',
+      subject: 'Your Amazon.in order of USB-C Cable',
+      bodyText: 'Order #405-1234567-1234567 Order Total: INR 899.00',
+      dateIso: '2026-11-22',
+    });
+    assert.equal(amazon.target, 'otherExpenses');
+    assert.equal(amazon.payload.category, 'Online Shopping');
+    assert.equal(amazon.payload.amount, 899);
+
+    const rapido = parseGmailReceiptMessage({
+      id: 'm4',
+      from: 'receipts@rapido.bike',
+      subject: 'Your Rapido Ride Invoice',
+      bodyText: 'Total Fare ₹145.00 Ride ID: RPD44120',
+      dateIso: '2026-11-25',
+    });
+    assert.equal(rapido.payload.category, 'Rides (Rapido / Ola)');
+    assert.equal(rapido.payload.amount, 145);
+
+    const promo = parseGmailReceiptMessage({
+      id: 'm5',
+      from: 'offers@myntra.com',
+      subject: 'Flat 60% off! Save up to ₹1500 today',
+      bodyText: 'Shop now and get discount worth ₹1500',
+      dateIso: '2026-11-26',
+    });
+    assert.equal(promo, null);
+  });
+
+  it('deduplicates Gmail receipts against bank alerts, orderRef, and existing/deleted items', () => {
+    const swiggyDirect = parseGmailReceiptMessage({
+      id: 'msg-swiggy-1',
+      from: 'orders@swiggy.in',
+      subject: 'Swiggy Order Delivered',
+      bodyText: 'Order Total ₹460',
+      dateIso: '2026-11-18',
+    });
+    const bankAlertDuplicate = parseGmailReceiptMessage({
+      id: 'msg-hdfc-1',
+      from: 'alerts@hdfcbank.net',
+      subject: 'UPI Transaction Alert',
+      bodyText: 'Rs. 460.00 debited via UPI to SWIGGY on 2026-11-18',
+      dateIso: '2026-11-18',
+    });
+    const amazonDeletedBefore = parseGmailReceiptMessage({
+      id: 'msg-amz-old',
+      from: 'auto-confirm@amazon.in',
+      subject: 'Amazon.in order delivered',
+      bodyText: 'Order Total: ₹1299',
+      dateIso: '2026-10-05',
+    });
+
+    const deduped = deduplicateImportedTransactions(
+      [bankAlertDuplicate, swiggyDirect, amazonDeletedBefore],
+      {
+        quickCommerceOrders: [],
+        otherExpenses: [
+          {
+            id: 'exp-del',
+            title: 'Deleted Amazon',
+            category: 'Online Shopping',
+            amount: 1299,
+            date: '2026-10-05',
+            sourceMessageId: 'msg-amz-old',
+            deletedAt: '2026-11-01T00:00:00Z',
+          },
+        ],
+      }
+    );
+
+    assert.equal(deduped.uniqueQuickCommerce.length, 1);
+    assert.equal(deduped.uniqueQuickCommerce[0].sourceMessageId, 'msg-swiggy-1');
+    assert.equal(deduped.uniqueOtherExpenses.length, 0);
+    assert.equal(deduped.skippedDuplicates, 2);
   });
 });
 

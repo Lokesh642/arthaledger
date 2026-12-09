@@ -118,7 +118,7 @@ export interface InvestmentItem extends SyncMetaFields {
 
 export interface QuickCommerceOrderItem extends SyncMetaFields {
   id: string;
-  platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto';
+  platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto' | 'Zomato';
   title: string;
   category:
     | 'Meals / Restaurant'
@@ -130,6 +130,8 @@ export interface QuickCommerceOrderItem extends SyncMetaFields {
   feesAndTip: number;
   date: string;
   isLateNight: boolean;
+  sourceMessageId?: string;
+  orderRef?: string;
 }
 
 export interface OtherExpenseItem extends SyncMetaFields {
@@ -140,6 +142,8 @@ export interface OtherExpenseItem extends SyncMetaFields {
     | 'Fuel'
     | 'Travel & Commute'
     | 'Trips & Holidays'
+    | 'Online Shopping'
+    | 'Rides (Rapido / Ola)'
     | 'Utilities & Bills'
     | 'Shopping & Other';
   amount: number;
@@ -147,6 +151,9 @@ export interface OtherExpenseItem extends SyncMetaFields {
   notes?: string;
   odometerKm?: number;
   isRecurring?: boolean;
+  sourceMessageId?: string;
+  orderRef?: string;
+  merchant?: string;
 }
 
 export interface FriendLedgerItem extends SyncMetaFields {
@@ -165,6 +172,8 @@ export interface Ledger {
   meta?: {
     isSampleData?: boolean;
     updatedAt?: string;
+    gmailLastSyncedAt?: string;
+    gmailScannedCount?: number;
   };
   profile: UserProfile;
   loans: LoanItem[];

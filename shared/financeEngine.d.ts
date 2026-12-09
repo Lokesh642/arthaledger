@@ -120,6 +120,8 @@ export interface QuickCommerceSummary {
   swiggyInstamartCount: number;
   zeptoTotal: number;
   zeptoCount: number;
+  zomatoTotal: number;
+  zomatoCount: number;
   feesTotal: number;
   impulseTotal: number;
   impulseCount: number;
@@ -134,6 +136,8 @@ export interface OtherExpensesSummary {
   count: number;
   bikeAndFuelTotal: number;
   travelAndTripsTotal: number;
+  onlineShoppingTotal: number;
+  ridesTotal: number;
   latestServiceOdometerKm: number | null;
   latestServiceDate: string | null;
   byCategory: Record<string, number>;
@@ -291,7 +295,7 @@ export function computeFriendLedgerSummary(transactions: any[]): FriendLedgerSum
 export function computeFinancialReport(ledger: any, options?: { month?: string }): FinancialReport;
 export function mergeLedgers(localLedger: any, remoteLedger: any): any;
 export function parseQuickCommerceText(rawText: string): Array<{
-  platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto';
+  platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto' | 'Zomato';
   title: string;
   category:
     | 'Meals / Restaurant'
@@ -309,3 +313,32 @@ export function parseUniversalStatementText(rawText: string): Array<{
   summary: string;
   payload: Record<string, any>;
 }>;
+export function parseGmailReceiptMessage(email: {
+  id: string;
+  from?: string;
+  subject?: string;
+  bodyText?: string;
+  dateIso?: string;
+}): {
+  target: 'quickCommerceOrders' | 'otherExpenses';
+  merchantKey: string;
+  sourceMessageId: string;
+  orderRef?: string;
+  isBankAlert: boolean;
+  payload: Record<string, any>;
+} | null;
+export function deduplicateImportedTransactions(
+  candidates: Array<{
+    target: 'quickCommerceOrders' | 'otherExpenses';
+    merchantKey: string;
+    sourceMessageId: string;
+    orderRef?: string;
+    isBankAlert: boolean;
+    payload: Record<string, any>;
+  }>,
+  existingLedger: any
+): {
+  uniqueQuickCommerce: Array<Record<string, any>>;
+  uniqueOtherExpenses: Array<Record<string, any>>;
+  skippedDuplicates: number;
+};

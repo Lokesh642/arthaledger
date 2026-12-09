@@ -56,6 +56,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [unlocked, setUnlocked] = useState(false);
+  const [selectedMonth, setSelectedMonth] = useState<string>('');
 
   const [incomeModalOpen, setIncomeModalOpen] = useState(false);
   const [salaryInput, setSalaryInput] = useState('');
@@ -125,7 +126,7 @@ export function App() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await api.getLedger();
+      const data = await api.getLedger(selectedMonth || undefined);
       setLedger(data.ledger);
       setReport(data.report);
       syncProfileDrafts(data.ledger);
@@ -140,7 +141,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [runSilentSync]);
+  }, [runSilentSync, selectedMonth]);
 
   useEffect(() => {
     loadData();
@@ -235,6 +236,29 @@ export function App() {
   const handleBulkAddQc = async (items: Array<Omit<QuickCommerceOrderItem, 'id'>>) => {
     const res = await api.bulkAddQuickCommerce(items);
     applyResponse(res, `Imported ${items.length} orders`);
+  };
+
+  const handleGmailImport = async (payload: {
+    uniqueQuickCommerce: Array<Record<string, unknown>>;
+    uniqueOtherExpenses: Array<Record<string, unknown>>;
+    skippedDuplicates: number;
+    scannedEmails: number;
+    totalMatched: number;
+    syncedAt: string;
+  }) => {
+    const res = await api.bulkImportGmailResults(payload);
+    const totalAdded = payload.uniqueQuickCommerce.length + payload.uniqueOtherExpenses.length;
+    applyResponse(
+      res,
+      `Imported ${totalAdded} Gmail receipts & updated your report (${payload.skippedDuplicates} duplicates skipped)`
+    );
+  };
+
+  const handleChangeMonth = async (month: string) => {
+    setSelectedMonth(month);
+    const res = await api.getLedger(month || undefined);
+    setLedger(res.ledger);
+    setReport(res.report);
   };
 
   const handleReset = async (mode: 'sample' | 'empty') => {
@@ -481,6 +505,8 @@ export function App() {
             <OverviewTab
               ledger={ledger}
               report={report}
+              selectedMonth={selectedMonth}
+              onChangeMonth={handleChangeMonth}
               onNavigate={setActiveTab}
               onQuickEditIncome={() => {
                 syncProfileDrafts(ledger);
@@ -505,6 +531,7 @@ export function App() {
               onAdd={handleAdd}
               onUpdate={handleUpdate}
               onBulkAddQc={handleBulkAddQc}
+              onGmailImport={handleGmailImport}
               onDelete={handleDelete}
             />
           )}

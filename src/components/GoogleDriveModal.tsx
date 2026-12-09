@@ -236,11 +236,12 @@ export const GoogleDriveModal: React.FC<Props> = ({
               <ol>
                 <li>
                   Open Google Cloud Console → Create a free project → Enable{' '}
-                  <strong>Google Drive API</strong>.
+                  <strong>Google Drive API</strong> and <strong>Gmail API</strong>.
                 </li>
                 <li>
                   Configure <strong>OAuth consent screen</strong> (External → Testing → add your
-                  Gmail as a Test User, scope <code>.../auth/drive.file</code>).
+                  Gmail as a Test User, scopes <code>.../auth/drive.file</code> and{' '}
+                  <code>.../auth/gmail.readonly</code>).
                 </li>
                 <li>
                   For <strong>PC Webpage</strong>: Create <em>OAuth client ID → Web application</em>{' '}

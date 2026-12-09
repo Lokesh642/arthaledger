@@ -202,6 +202,7 @@ export const QuickAddFab: React.FC<Props> = ({ onAdd, onAfterBulk }) => {
                         >
                           <option value="Swiggy Food">Swiggy Food</option>
                           <option value="Swiggy Instamart">Swiggy Instamart</option>
+                          <option value="Zomato">Zomato</option>
                           <option value="Zepto">Zepto</option>
                         </select>
                       </label>
@@ -264,6 +265,8 @@ export const QuickAddFab: React.FC<Props> = ({ onAdd, onAfterBulk }) => {
                         >
                           <option value="Fuel">Fuel</option>
                           <option value="Bike Maintenance">Bike Maintenance</option>
+                          <option value="Rides (Rapido / Ola)">Rides (Rapido / Ola)</option>
+                          <option value="Online Shopping">Online Shopping (Amazon/Flipkart/Myntra)</option>
                           <option value="Travel & Commute">Travel &amp; Commute</option>
                           <option value="Trips & Holidays">Trips &amp; Holidays</option>
                           <option value="Utilities & Bills">Utilities &amp; Bills</option>

@@ -195,12 +195,50 @@ export const localLedgerStore = {
       feesAndTip: Number(item.feesAndTip) || 0,
       date: item.date || new Date().toISOString().slice(0, 10),
       isLateNight: Boolean(item.isLateNight),
+      sourceMessageId: item.sourceMessageId,
+      orderRef: item.orderRef,
       updatedAt: now,
     }));
     const saved = writeLocalLedger({
       ...current,
       meta: { ...(current.meta || {}), isSampleData: false },
       quickCommerceOrders: [...created, ...current.quickCommerceOrders],
+    });
+    return buildResponse(saved);
+  },
+
+  bulkImportGmailResults(payload: {
+    uniqueQuickCommerce: Array<Record<string, unknown>>;
+    uniqueOtherExpenses: Array<Record<string, unknown>>;
+    syncedAt: string;
+    totalMatched: number;
+  }) {
+    const current = readLocalLedger();
+    saveUndoSnapshot('Before Gmail Inbox Import', current);
+    const now = new Date().toISOString();
+
+    const newQc = payload.uniqueQuickCommerce.map((item) => ({
+      ...item,
+      id: uid('qc'),
+      updatedAt: now,
+    })) as QuickCommerceOrderItem[];
+
+    const newExp = payload.uniqueOtherExpenses.map((item) => ({
+      ...item,
+      id: uid('exp'),
+      updatedAt: now,
+    })) as NonNullable<Ledger['otherExpenses']>;
+
+    const saved = writeLocalLedger({
+      ...current,
+      meta: {
+        ...(current.meta || {}),
+        isSampleData: false,
+        gmailLastSyncedAt: payload.syncedAt,
+        gmailScannedCount: payload.totalMatched,
+      },
+      quickCommerceOrders: [...newQc, ...(current.quickCommerceOrders || [])],
+      otherExpenses: [...newExp, ...(current.otherExpenses || [])],
     });
     return buildResponse(saved);
   },

@@ -19,6 +19,8 @@ import { CashflowAllocationBar, DonutBreakdown, MonthlyTrendChart, StabilityGaug
 interface Props {
   ledger: Ledger;
   report: FinancialReport;
+  selectedMonth: string;
+  onChangeMonth: (month: string) => void;
   onNavigate: (tab: ActiveTab) => void;
   onQuickEditIncome: () => void;
 }
@@ -26,6 +28,8 @@ interface Props {
 export const OverviewTab: React.FC<Props> = ({
   ledger,
   report,
+  selectedMonth,
+  onChangeMonth,
   onNavigate,
   onQuickEditIncome,
 }) => {
@@ -67,6 +71,16 @@ export const OverviewTab: React.FC<Props> = ({
         100
       : 0;
 
+  const availableMonths = Array.from(
+    new Set([
+      report.activeMonth,
+      ...(ledger.quickCommerceOrders || []).filter((x) => !x.deletedAt).map((x) => x.date?.slice(0, 7)),
+      ...(ledger.otherExpenses || []).filter((x) => !x.deletedAt).map((x) => x.date?.slice(0, 7)),
+    ].filter((m): m is string => Boolean(m && /^\d{4}-\d{2}$/.test(m))))
+  )
+    .sort()
+    .reverse();
+
   return (
     <div className="tab-stack">
       {/* Hero Anime Power Banner */}
@@ -82,6 +96,21 @@ export const OverviewTab: React.FC<Props> = ({
             <p className="muted-sm">{animeRank.quote}</p>
           </div>
           <div className="hero-quick-stats tabular">
+            <div className="hero-stat-pill">
+              <span>Report Month</span>
+              <select
+                className="compact-select"
+                value={selectedMonth || report.activeMonth}
+                onChange={(e) => onChangeMonth(e.target.value)}
+                style={{ padding: '3px 6px', fontSize: '0.8rem', marginTop: 2 }}
+              >
+                {availableMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="hero-stat-pill">
               <span>Power Score</span>
               <strong>{stability.score}/100</strong>

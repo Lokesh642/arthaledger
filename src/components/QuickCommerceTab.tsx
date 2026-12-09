@@ -119,6 +119,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
   const platformSlices = [
     { label: 'Swiggy Food', value: monthSummary.swiggyFoodTotal, color: '#f97316' },
     { label: 'Swiggy Instamart', value: monthSummary.swiggyInstamartTotal, color: '#fb923c' },
+    { label: 'Zomato', value: monthSummary.zomatoTotal, color: '#ef4444' },
     { label: 'Zepto', value: monthSummary.zeptoTotal, color: '#8b5cf6' },
   ];
 
@@ -133,11 +134,15 @@ export const QuickCommerceTab: React.FC<Props> = ({
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Swiggy Food</span>
+            <span>Swiggy &amp; Zomato</span>
             <Utensils size={17} className="icon-orange" />
           </div>
-          <div className="kpi-value tabular">{formatINR(monthSummary.swiggyFoodTotal)}</div>
-          <div className="kpi-sub">{monthSummary.swiggyFoodCount} restaurant orders</div>
+          <div className="kpi-value tabular">
+            {formatINR(monthSummary.swiggyFoodTotal + monthSummary.zomatoTotal)}
+          </div>
+          <div className="kpi-sub">
+            Swiggy {monthSummary.swiggyFoodCount} · Zomato {monthSummary.zomatoCount}
+          </div>
         </div>
 
         <div className="kpi-card">
@@ -198,6 +203,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
                 >
                   <option value="Swiggy Food">Swiggy Food</option>
                   <option value="Swiggy Instamart">Swiggy Instamart</option>
+                  <option value="Zomato">Zomato</option>
                   <option value="Zepto">Zepto</option>
                 </select>
               </label>
@@ -408,6 +414,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
               <option value="ALL">All Platforms</option>
               <option value="Swiggy Food">Swiggy Food</option>
               <option value="Swiggy Instamart">Swiggy Instamart</option>
+              <option value="Zomato">Zomato</option>
               <option value="Zepto">Zepto</option>
             </select>
           </div>
@@ -503,6 +510,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
                   >
                     <option value="Swiggy Food">Swiggy Food</option>
                     <option value="Swiggy Instamart">Swiggy Instamart</option>
+                    <option value="Zomato">Zomato</option>
                     <option value="Zepto">Zepto</option>
                   </select>
                 </label>

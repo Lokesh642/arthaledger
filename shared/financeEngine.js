@@ -271,6 +271,8 @@ export function computeQuickCommerceSummary(orders = [], targetMonth) {
   let swiggyInstamartCount = 0;
   let zeptoTotal = 0;
   let zeptoCount = 0;
+  let zomatoTotal = 0;
+  let zomatoCount = 0;
   let feesTotal = 0;
   let impulseTotal = 0;
   let impulseCount = 0;
@@ -292,6 +294,9 @@ export function computeQuickCommerceSummary(orders = [], targetMonth) {
     } else if (order.platform === 'Zepto') {
       zeptoTotal += amount;
       zeptoCount += 1;
+    } else if (order.platform === 'Zomato') {
+      zomatoTotal += amount;
+      zomatoCount += 1;
     }
 
     const cat = order.category || 'Meals / Restaurant';
@@ -311,7 +316,7 @@ export function computeQuickCommerceSummary(orders = [], targetMonth) {
     }
   }
 
-  const totalSpend = swiggyFoodTotal + swiggyInstamartTotal + zeptoTotal;
+  const totalSpend = swiggyFoodTotal + swiggyInstamartTotal + zeptoTotal + zomatoTotal;
   const orderCount = activeOrders.length;
   const averageOrderValue = orderCount > 0 ? totalSpend / orderCount : 0;
 
@@ -326,6 +331,8 @@ export function computeQuickCommerceSummary(orders = [], targetMonth) {
     swiggyInstamartCount,
     zeptoTotal,
     zeptoCount,
+    zomatoTotal,
+    zomatoCount,
     feesTotal,
     impulseTotal,
     impulseCount,
@@ -347,6 +354,8 @@ export function computeOtherExpensesSummary(expenses = [], targetMonth) {
   let totalSpend = 0;
   let bikeAndFuelTotal = 0;
   let travelAndTripsTotal = 0;
+  let onlineShoppingTotal = 0;
+  let ridesTotal = 0;
   let latestServiceOdometerKm = null;
   let latestServiceDate = null;
   const byCategory = {};
@@ -370,6 +379,11 @@ export function computeOtherExpensesSummary(expenses = [], targetMonth) {
       bikeAndFuelTotal += amt;
     } else if (cat === 'Travel & Commute' || cat === 'Trips & Holidays') {
       travelAndTripsTotal += amt;
+    } else if (cat === 'Online Shopping') {
+      onlineShoppingTotal += amt;
+    } else if (cat === 'Rides (Rapido / Ola)') {
+      ridesTotal += amt;
+      travelAndTripsTotal += amt;
     }
   }
 
@@ -378,6 +392,8 @@ export function computeOtherExpensesSummary(expenses = [], targetMonth) {
     count: active.length,
     bikeAndFuelTotal,
     travelAndTripsTotal,
+    onlineShoppingTotal,
+    ridesTotal,
     latestServiceOdometerKm,
     latestServiceDate,
     byCategory,
@@ -1086,6 +1102,15 @@ export function computeFinancialReport(ledger, options = {}) {
     return { ...b, pct, status };
   });
 
+  // Compute multi-month historical spend insight across all imported months
+  const allQcSummary = computeQuickCommerceSummary(quickCommerceOrders);
+  const allExpSummary = computeOtherExpensesSummary(otherExpensesList);
+  const distinctHistoryMonths = new Set(
+    [...quickCommerceOrders, ...otherExpensesList]
+      .map((x) => String(x.date || '').slice(0, 7))
+      .filter((m) => /^\d{4}-\d{2}$/.test(m))
+  );
+
   // 6. Personalized Suggestions & Tips Based on User's Report
   const userName = String(profile.userName || '').trim() || 'Loki';
   const suggestions = generateSuggestions({
@@ -1120,6 +1145,10 @@ export function computeFinancialReport(ledger, options = {}) {
     salaryDaysForDebt,
     unallocatedMonthlySurplus,
     activeMonth,
+    historyMonthCount: distinctHistoryMonths.size,
+    allHistorySpend: allQcSummary.totalSpend + allExpSummary.totalSpend,
+    allHistoryShopping: allExpSummary.onlineShoppingTotal,
+    allHistoryRides: allExpSummary.ridesTotal,
   });
 
   return {
@@ -1491,6 +1520,26 @@ function generateSuggestions(ctx) {
     }
   }
 
+  if (ctx.historyMonthCount >= 2 && ctx.allHistorySpend > 0) {
+    const avgMonthlyVariable = Math.round(ctx.allHistorySpend / ctx.historyMonthCount);
+    const shoppingNote =
+      ctx.allHistoryShopping > 0
+        ? ` Online shopping (Amazon/Flipkart/Myntra) totals ${formatINR(ctx.allHistoryShopping)}`
+        : '';
+    const ridesNote =
+      ctx.allHistoryRides > 0 ? ` and Rapido/Ola rides total ${formatINR(ctx.allHistoryRides)}` : '';
+    tips.push({
+      id: 'multi-month-history-insight',
+      priority: 'info',
+      category: 'Historical Spend Trend',
+      title: `${ctx.userName}, your ${ctx.historyMonthCount}-month average variable spend is ${formatINR(avgMonthlyVariable)}/mo`,
+      detail: `Across ${ctx.historyMonthCount} tracked months, total food, shopping, bike & travel spend is ${formatINR(ctx.allHistorySpend)}.${shoppingNote}${ridesNote}. Keeping variable spend under 20% of salary locks in steady wealth growth.`,
+      impactMonthly: Math.round(avgMonthlyVariable * 0.15),
+      actionLabel: 'Explore History',
+      targetTab: 'expenses',
+    });
+  }
+
   if (ctx.unallocatedMonthlySurplus > 5000) {
     tips.push({
       id: 'deploy-surplus',
@@ -1534,7 +1583,8 @@ export function parseQuickCommerceText(rawText) {
 
     const lower = line.toLowerCase();
     let platform = 'Swiggy Food';
-    if (lower.includes('zepto')) platform = 'Zepto';
+    if (lower.includes('zomato')) platform = 'Zomato';
+    else if (lower.includes('zepto')) platform = 'Zepto';
     else if (lower.includes('instamart')) platform = 'Swiggy Instamart';
     else if (lower.includes('swiggy')) platform = 'Swiggy Food';
 
@@ -1613,7 +1663,12 @@ export function parseUniversalStatementText(rawText) {
 
   for (const line of lines) {
     const lower = line.toLowerCase();
-    if (lower.includes('swiggy') || lower.includes('zepto') || lower.includes('instamart')) {
+    if (
+      lower.includes('swiggy') ||
+      lower.includes('zomato') ||
+      lower.includes('zepto') ||
+      lower.includes('instamart')
+    ) {
       const qc = parseQuickCommerceText(line);
       for (const item of qc) {
         results.push({
@@ -1658,15 +1713,19 @@ export function parseUniversalStatementText(rawText) {
       continue;
     }
 
-    // Other Expense heuristic (Fuel, Bike Maintenance, Travel, Trips)
+    // Other Expense heuristic (Fuel, Bike Maintenance, Rides, Shopping, Travel, Trips)
     let category = 'Shopping & Other';
     if (/\b(petrol|diesel|shell|hp|indian\s*oil|iocl|bpcl|fuel)\b/i.test(line)) {
       category = 'Fuel';
     } else if (/\b(bike|service|oil|chain|tyre|brake|helmet|mechanic)\b/i.test(line)) {
       category = 'Bike Maintenance';
+    } else if (/\b(rapido|ola|uber|cab|auto|ride)\b/i.test(line)) {
+      category = 'Rides (Rapido / Ola)';
+    } else if (/\b(amazon|flipkart|myntra|ajio|nykaa|meesho)\b/i.test(line)) {
+      category = 'Online Shopping';
     } else if (/\b(trip|hotel|homestay|flight|resort|holiday|goa|coorg|chikmagalur)\b/i.test(line)) {
       category = 'Trips & Holidays';
-    } else if (/\b(uber|ola|rapido|metro|auto|bus|train|irctc|toll|commute)\b/i.test(line)) {
+    } else if (/\b(metro|bus|train|irctc|toll|commute)\b/i.test(line)) {
       category = 'Travel & Commute';
     }
 
@@ -1742,4 +1801,299 @@ export function mergeLedgers(localLedger, remoteLedger) {
   }
 
   return merged;
+}
+
+/**
+ * Parse a Gmail order receipt or bank/UPI transaction email into a structured expense candidate.
+ * Returns null if the email looks like a promo newsletter, OTP, or lacks a valid payment amount.
+ * @param {object} email
+ */
+export function parseGmailReceiptMessage(email) {
+  const id = String(email?.id || '');
+  const from = String(email?.from || '').toLowerCase();
+  const subject = String(email?.subject || '');
+  const bodyText = String(email?.bodyText || '');
+  const combined = `${subject}\n${bodyText}`;
+  const lower = combined.toLowerCase();
+
+  if (!id || !combined.trim()) return null;
+
+  // Reject promo newsletters, OTPs, and non-payment marketing emails
+  const hasReceiptSignal =
+    /\b(order|invoice|receipt|delivered|ride|trip|debited|paid|payment|bill|total|grand total|amount paid|upi)\b/i.test(
+      combined
+    );
+  const isPromoNoise =
+    /\b(otp|one time password|verification code|flat\s+\d+%\s+off|up to\s*₹?\s*\d+\s*off|win\s+up\s+to|unsubscribe.*offer|wishlist)\b/i.test(
+      subject
+    ) && !/\b(order|invoice|receipt|delivered|debited|paid|ride)\b/i.test(subject);
+
+  if (!hasReceiptSignal || isPromoNoise) return null;
+
+  // Detect merchant & whether this is a generic bank/UPI alert
+  let merchantKey = '';
+  let isBankAlert = false;
+
+  if (from.includes('swiggy') || /\bswiggy\b/i.test(combined)) {
+    merchantKey = /\binstamart\b/i.test(combined) ? 'swiggy_instamart' : 'swiggy_food';
+  } else if (from.includes('zomato') || /\bzomato\b/i.test(combined)) {
+    merchantKey = 'zomato';
+  } else if (from.includes('zepto') || /\bzepto\b/i.test(combined)) {
+    merchantKey = 'zepto';
+  } else if (from.includes('amazon') || /\bamazon\.in\b|\bamazon pay\b|\bamazon order\b/i.test(combined)) {
+    merchantKey = 'amazon';
+  } else if (from.includes('flipkart') || /\bflipkart\b/i.test(combined)) {
+    merchantKey = 'flipkart';
+  } else if (from.includes('myntra') || /\bmyntra\b/i.test(combined)) {
+    merchantKey = 'myntra';
+  } else if (from.includes('rapido') || /\brapido\b/i.test(combined)) {
+    merchantKey = 'rapido';
+  } else if (from.includes('olacabs') || /\bola\s*(cabs|ride|money|trip|electric)?\b/i.test(combined)) {
+    merchantKey = 'ola';
+  } else if (/\b(petrol|diesel|shell|iocl|bpcl|hpcl|indian\s*oil)\b/i.test(combined)) {
+    merchantKey = 'fuel';
+  }
+
+  if (
+    /\b(debited|upi|a\/c|acct|card\s+ending|transaction\s+alert|spent\s+on\s+your)\b/i.test(combined) &&
+    !from.includes('swiggy') &&
+    !from.includes('zomato') &&
+    !from.includes('zepto') &&
+    !from.includes('amazon') &&
+    !from.includes('flipkart') &&
+    !from.includes('myntra') &&
+    !from.includes('rapido') &&
+    !from.includes('olacabs')
+  ) {
+    isBankAlert = true;
+  }
+
+  if (!merchantKey) return null;
+
+  // Extract payment amount prioritizing explicit invoice/paid lines over discount/offer lines
+  const sanitized = combined.replace(
+    /(?:up to|save|discount|cashback|off|worth)\s*(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?/gi,
+    ' '
+  );
+  const priorityAmountMatch = sanitized.match(
+    /(?:grand\s*total|order\s*total|total\s*paid|amount\s*paid|bill\s*amount|total\s*fare|you\s*paid|debited\s*(?:by|for|with)?|spent)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  let amount = 0;
+  if (priorityAmountMatch) {
+    amount = Number(priorityAmountMatch[1].replace(/,/g, ''));
+  } else {
+    const fallbackMatch = sanitized.match(
+      /(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+    );
+    if (fallbackMatch) {
+      amount = Number(fallbackMatch[1].replace(/,/g, ''));
+    }
+  }
+  if (!amount || Number.isNaN(amount) || amount <= 0 || amount > 500000) return null;
+
+  // Extract Order ID / Reference for cross-email dedup
+  const refMatch = combined.match(
+    /(?:order\s*(?:id|no|#)?|invoice\s*(?:no|#)?|ride\s*(?:id|#)?|crn|upi\s*ref(?:erence)?)\s*[:#\-]?\s*([A-Z0-9\-]{5,24})/i
+  );
+  const orderRef = refMatch ? refMatch[1].toUpperCase() : undefined;
+
+  const date =
+    email?.dateIso && /^\d{4}-\d{2}-\d{2}/.test(email.dateIso)
+      ? email.dateIso.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+  const cleanTitle = subject.replace(/^(re|fwd):\s*/i, '').trim().slice(0, 72);
+
+  // Route Food & Quick-Commerce into quickCommerceOrders
+  if (
+    merchantKey === 'swiggy_food' ||
+    merchantKey === 'swiggy_instamart' ||
+    merchantKey === 'zepto' ||
+    merchantKey === 'zomato'
+  ) {
+    const platformMap = {
+      swiggy_food: 'Swiggy Food',
+      swiggy_instamart: 'Swiggy Instamart',
+      zepto: 'Zepto',
+      zomato: 'Zomato',
+    };
+    const platform = platformMap[merchantKey];
+    let category =
+      merchantKey === 'swiggy_instamart' || merchantKey === 'zepto'
+        ? 'Groceries & Essentials'
+        : 'Meals / Restaurant';
+    if (/late\s*night|midnight/i.test(lower)) category = 'Late-Night Impulse';
+    else if (/coffee|tea|chai|starbucks|third wave/i.test(lower)) category = 'Coffee / Beverages';
+    else if (/snack|ice cream|dessert|pizza|burger/i.test(lower)) category = 'Snacks & Cravings';
+
+    return {
+      target: 'quickCommerceOrders',
+      merchantKey,
+      sourceMessageId: id,
+      orderRef,
+      isBankAlert,
+      payload: {
+        platform,
+        title: cleanTitle || `${platform} Order`,
+        category,
+        amount: Math.round(amount),
+        feesAndTip: 0,
+        date,
+        isLateNight: category === 'Late-Night Impulse',
+        sourceMessageId: id,
+        orderRef,
+      },
+    };
+  }
+
+  // Route Amazon, Flipkart, Myntra, Rapido, Ola, Fuel into otherExpenses
+  let category = 'Online Shopping';
+  let merchantLabel = 'Amazon';
+  if (merchantKey === 'flipkart') merchantLabel = 'Flipkart';
+  else if (merchantKey === 'myntra') merchantLabel = 'Myntra';
+  else if (merchantKey === 'rapido') {
+    category = 'Rides (Rapido / Ola)';
+    merchantLabel = 'Rapido';
+  } else if (merchantKey === 'ola') {
+    category = 'Rides (Rapido / Ola)';
+    merchantLabel = 'Ola';
+  } else if (merchantKey === 'fuel') {
+    category = 'Fuel';
+    merchantLabel = 'Fuel Pump';
+  }
+
+  return {
+    target: 'otherExpenses',
+    merchantKey,
+    sourceMessageId: id,
+    orderRef,
+    isBankAlert,
+    payload: {
+      title: cleanTitle || `${merchantLabel} Expense`,
+      category,
+      amount: Math.round(amount),
+      date,
+      notes: `${merchantLabel}${isBankAlert ? ' (Bank/UPI Alert)' : ' (Email Receipt)'}`,
+      merchant: merchantLabel,
+      sourceMessageId: id,
+      orderRef,
+    },
+  };
+}
+
+function dayDiffAbs(d1, d2) {
+  const t1 = Date.parse(`${d1}T00:00:00Z`);
+  const t2 = Date.parse(`${d2}T00:00:00Z`);
+  if (Number.isNaN(t1) || Number.isNaN(t2)) return 999;
+  return Math.abs(Math.round((t1 - t2) / 86400000));
+}
+
+function inferMerchantKeyFromExisting(item, target) {
+  if (target === 'quickCommerceOrders') {
+    if (item.platform === 'Swiggy Food') return 'swiggy_food';
+    if (item.platform === 'Swiggy Instamart') return 'swiggy_instamart';
+    if (item.platform === 'Zepto') return 'zepto';
+    if (item.platform === 'Zomato') return 'zomato';
+  }
+  const text = `${item.merchant || ''} ${item.title || ''} ${item.notes || ''}`.toLowerCase();
+  if (text.includes('amazon')) return 'amazon';
+  if (text.includes('flipkart')) return 'flipkart';
+  if (text.includes('myntra')) return 'myntra';
+  if (text.includes('rapido')) return 'rapido';
+  if (text.includes('ola')) return 'ola';
+  if (item.category === 'Fuel') return 'fuel';
+  return normalizeName(item.category || '');
+}
+
+/**
+ * Deduplicate parsed Gmail receipt & bank-alert candidates against existing ledger items
+ * (including soft-deleted tombstones so deleted items are never re-imported) and against each other.
+ * Prefers rich Merchant Receipts over generic Bank/UPI alerts when both represent the same purchase.
+ * @param {Array} candidates
+ * @param {object} existingLedger
+ */
+export function deduplicateImportedTransactions(candidates = [], existingLedger = {}) {
+  const existingQc = existingLedger?.quickCommerceOrders || [];
+  const existingExp = existingLedger?.otherExpenses || [];
+
+  const seenMsgIds = new Set();
+  const seenOrderRefs = new Set();
+  const existingSignatures = [];
+
+  for (const item of existingQc) {
+    if (item.sourceMessageId) seenMsgIds.add(item.sourceMessageId);
+    if (item.orderRef) seenOrderRefs.add(String(item.orderRef).toUpperCase());
+    existingSignatures.push({
+      target: 'quickCommerceOrders',
+      merchantKey: inferMerchantKeyFromExisting(item, 'quickCommerceOrders'),
+      amount: Math.round(Number(item.amount) || 0),
+      date: item.date,
+    });
+  }
+  for (const item of existingExp) {
+    if (item.sourceMessageId) seenMsgIds.add(item.sourceMessageId);
+    if (item.orderRef) seenOrderRefs.add(String(item.orderRef).toUpperCase());
+    existingSignatures.push({
+      target: 'otherExpenses',
+      merchantKey: inferMerchantKeyFromExisting(item, 'otherExpenses'),
+      amount: Math.round(Number(item.amount) || 0),
+      date: item.date,
+    });
+  }
+
+  // Sort merchant receipts BEFORE bank alerts so direct receipts win when both exist
+  const sorted = [...candidates].sort((a, b) => Number(a.isBankAlert) - Number(b.isBankAlert));
+
+  const uniqueQuickCommerce = [];
+  const uniqueOtherExpenses = [];
+  let skippedDuplicates = 0;
+
+  for (const cand of sorted) {
+    if (!cand || !cand.payload) continue;
+    if (seenMsgIds.has(cand.sourceMessageId)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    if (cand.orderRef && seenOrderRefs.has(String(cand.orderRef).toUpperCase())) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    const candAmt = Math.round(Number(cand.payload.amount) || 0);
+    const candDate = cand.payload.date;
+    const isNearMatch = existingSignatures.some(
+      (sig) =>
+        sig.target === cand.target &&
+        sig.amount === candAmt &&
+        (sig.merchantKey === cand.merchantKey ||
+          (sig.merchantKey.startsWith('swiggy') && cand.merchantKey.startsWith('swiggy'))) &&
+        dayDiffAbs(sig.date, candDate) <= 1
+    );
+
+    if (isNearMatch) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    seenMsgIds.add(cand.sourceMessageId);
+    if (cand.orderRef) seenOrderRefs.add(String(cand.orderRef).toUpperCase());
+    existingSignatures.push({
+      target: cand.target,
+      merchantKey: cand.merchantKey,
+      amount: candAmt,
+      date: candDate,
+    });
+
+    if (cand.target === 'quickCommerceOrders') {
+      uniqueQuickCommerce.push(cand.payload);
+    } else {
+      uniqueOtherExpenses.push(cand.payload);
+    }
+  }
+
+  return {
+    uniqueQuickCommerce,
+    uniqueOtherExpenses,
+    skippedDuplicates,
+  };
 }

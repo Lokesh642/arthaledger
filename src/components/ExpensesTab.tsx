@@ -3,16 +3,20 @@ import {
   Bike,
   Fuel,
   Gauge,
+  Mail,
   MapPin,
   Pencil,
-  Plane,
   Plus,
+  RefreshCw,
+  ShoppingBag,
   Sliders,
   Trash2,
   Utensils,
   Wrench,
 } from 'lucide-react';
 import { computeOtherExpensesSummary, formatINR } from '../../shared/financeEngine';
+import { connectGoogleDrive } from '../services/googleDriveSync';
+import { syncGmailInboxReceipts, type GmailSyncProgress } from '../services/gmailReceiptSync';
 import type {
   CollectionName,
   FinancialReport,
@@ -35,16 +39,26 @@ interface Props {
     patch: Partial<T>
   ) => Promise<void>;
   onBulkAddQc: (items: Array<Omit<QuickCommerceOrderItem, 'id'>>) => Promise<void>;
+  onGmailImport: (payload: {
+    uniqueQuickCommerce: Array<Record<string, unknown>>;
+    uniqueOtherExpenses: Array<Record<string, unknown>>;
+    skippedDuplicates: number;
+    scannedEmails: number;
+    totalMatched: number;
+    syncedAt: string;
+  }) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
 }
 
 const EXPENSE_COLORS: Record<string, string> = {
   'Bike Maintenance': '#f59e0b',
   Fuel: '#fb923c',
+  'Rides (Rapido / Ola)': '#06b6d4',
+  'Online Shopping': '#ec4899',
   'Travel & Commute': '#38bdf8',
   'Trips & Holidays': '#a855f7',
   'Utilities & Bills': '#10b981',
-  'Shopping & Other': '#ec4899',
+  'Shopping & Other': '#64748b',
 };
 
 export const ExpensesTab: React.FC<Props> = ({
@@ -54,6 +68,7 @@ export const ExpensesTab: React.FC<Props> = ({
   onAdd,
   onUpdate,
   onBulkAddQc,
+  onGmailImport,
   onDelete,
 }) => {
   const [view, setView] = useState<'lifestyle' | 'quickcommerce'>('lifestyle');
@@ -61,6 +76,11 @@ export const ExpensesTab: React.FC<Props> = ({
   const [catFilter, setCatFilter] = useState<string>('ALL');
   const [editingExpense, setEditingExpense] = useState<OtherExpenseItem | null>(null);
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+
+  const [gmailBusy, setGmailBusy] = useState(false);
+  const [gmailProgress, setGmailProgress] = useState<GmailSyncProgress | null>(null);
+  const [gmailStatus, setGmailStatus] = useState<string | null>(null);
+  const [gmailError, setGmailError] = useState<string | null>(null);
 
   const [budgetDraft, setBudgetDraft] = useState({
     quickCommerce: String(ledger.profile.categoryBudgets?.quickCommerce || 4500),
@@ -160,8 +180,103 @@ export const ExpensesTab: React.FC<Props> = ({
       ? summary.latestServiceOdometerKm + serviceInterval
       : null;
 
+  const handleGmailSync = async (mode: 'full' | 'recent') => {
+    try {
+      setGmailBusy(true);
+      setGmailError(null);
+      setGmailStatus(null);
+      const res = await syncGmailInboxReceipts(ledger, {
+        mode,
+        onProgress: (p) => setGmailProgress(p),
+      });
+      await onGmailImport(res);
+      const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
+      setGmailStatus(
+        `Scanned ${res.scannedEmails} new inbox emails (${res.totalMatched} matched total): imported ${addedTotal} transactions (${res.uniqueQuickCommerce.length} Swiggy/Zomato/Zepto, ${res.uniqueOtherExpenses.length} Amazon/Flipkart/Myntra/Rapido/Ola/Fuel) and skipped ${res.skippedDuplicates} duplicates.`
+      );
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : 'Gmail sync failed');
+    } finally {
+      setGmailBusy(false);
+      setGmailProgress(null);
+    }
+  };
+
   return (
     <div className="tab-stack">
+      {/* Gmail Inbox Auto-Sync Card */}
+      <section className="card dedup-banner">
+        <div className="card-header" style={{ marginBottom: 8 }}>
+          <div className="title-with-icon">
+            <Mail size={18} className="icon-emerald" />
+            <div>
+              <h3>Gmail Inbox Receipt &amp; Bank Alert Auto-Sync</h3>
+              <p className="muted-sm">
+                Auto-imports Swiggy, Zomato, Zepto, Amazon, Myntra, Flipkart, Rapido, Ola &amp;
+                UPI/Bank alerts across your entire inbox with zero duplicates.
+                {ledger.meta?.gmailLastSyncedAt && (
+                  <> Last synced: {new Date(ledger.meta.gmailLastSyncedAt).toLocaleString()}</>
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="add-btn-group">
+            <button
+              type="button"
+              className="btn-primary-sm"
+              disabled={gmailBusy}
+              onClick={() => handleGmailSync('full')}
+            >
+              <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Scan Full Inbox (All
+              History)
+            </button>
+            {ledger.meta?.gmailLastSyncedAt && (
+              <button
+                type="button"
+                className="btn-outline-sm"
+                disabled={gmailBusy}
+                onClick={() => handleGmailSync('recent')}
+              >
+                Sync New Emails
+              </button>
+            )}
+          </div>
+        </div>
+
+        {gmailProgress && (
+          <div className="pill-neutral tabular" style={{ marginTop: 4 }}>
+            {gmailProgress.phase === 'listing'
+              ? `Finding matching inbox emails (${gmailProgress.processed} found)...`
+              : `Scanning ${gmailProgress.processed} / ${gmailProgress.total} emails (${gmailProgress.importedSoFar} receipts parsed)...`}
+          </div>
+        )}
+        {gmailStatus && (
+          <div className="pill-good" style={{ marginTop: 8 }}>
+            {gmailStatus}
+          </div>
+        )}
+        {gmailError && (
+          <div className="inline-alert warning" style={{ marginTop: 8 }}>
+            <span style={{ flex: 1 }}>{gmailError}</span>
+            <button
+              type="button"
+              className="btn-primary-sm"
+              onClick={async () => {
+                try {
+                  await connectGoogleDrive(true);
+                  setGmailError(null);
+                  setGmailStatus('Gmail permission granted! Click Scan Full Inbox now.');
+                } catch (e) {
+                  setGmailError(e instanceof Error ? e.message : 'Permission grant failed');
+                }
+              }}
+            >
+              Grant Gmail Access
+            </button>
+          </div>
+        )}
+      </section>
+
       {/* Sub-view Switcher + Budget Caps Button */}
       <div className="action-toolbar">
         <div className="filter-pills">
@@ -260,11 +375,16 @@ export const ExpensesTab: React.FC<Props> = ({
 
             <div className="kpi-card">
               <div className="kpi-head">
-                <span>Travel &amp; Trips</span>
-                <Plane size={17} className="icon-indigo" />
+                <span>Shopping &amp; Rides</span>
+                <ShoppingBag size={17} className="icon-indigo" />
               </div>
-              <div className="kpi-value tabular">{formatINR(summary.travelAndTripsTotal)}</div>
-              <div className="kpi-sub">Commute, flights, stays &amp; trips</div>
+              <div className="kpi-value tabular">
+                {formatINR(summary.onlineShoppingTotal + summary.ridesTotal)}
+              </div>
+              <div className="kpi-sub">
+                Amazon/Flipkart/Myntra {formatINR(summary.onlineShoppingTotal)} · Rapido/Ola{' '}
+                {formatINR(summary.ridesTotal)}
+              </div>
             </div>
 
             <div className="kpi-card">
@@ -305,6 +425,8 @@ export const ExpensesTab: React.FC<Props> = ({
                     >
                       <option value="Bike Maintenance">Bike Maintenance</option>
                       <option value="Fuel">Fuel</option>
+                      <option value="Rides (Rapido / Ola)">Rides (Rapido / Ola)</option>
+                      <option value="Online Shopping">Online Shopping (Amazon/Flipkart/Myntra)</option>
                       <option value="Travel & Commute">Travel &amp; Commute</option>
                       <option value="Trips & Holidays">Trips &amp; Holidays</option>
                       <option value="Utilities & Bills">Utilities &amp; Bills</option>
@@ -420,6 +542,8 @@ export const ExpensesTab: React.FC<Props> = ({
                   <option value="ALL">All Categories</option>
                   <option value="Bike Maintenance">Bike Maintenance</option>
                   <option value="Fuel">Fuel</option>
+                  <option value="Rides (Rapido / Ola)">Rides (Rapido / Ola)</option>
+                  <option value="Online Shopping">Online Shopping</option>
                   <option value="Travel & Commute">Travel &amp; Commute</option>
                   <option value="Trips & Holidays">Trips &amp; Holidays</option>
                   <option value="Utilities & Bills">Utilities &amp; Bills</option>
@@ -510,6 +634,8 @@ export const ExpensesTab: React.FC<Props> = ({
                   >
                     <option value="Bike Maintenance">Bike Maintenance</option>
                     <option value="Fuel">Fuel</option>
+                    <option value="Rides (Rapido / Ola)">Rides (Rapido / Ola)</option>
+                    <option value="Online Shopping">Online Shopping</option>
                     <option value="Travel & Commute">Travel &amp; Commute</option>
                     <option value="Trips & Holidays">Trips &amp; Holidays</option>
                     <option value="Utilities & Bills">Utilities &amp; Bills</option>

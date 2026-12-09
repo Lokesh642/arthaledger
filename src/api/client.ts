@@ -48,6 +48,13 @@ export const api = {
     items: Array<Omit<QuickCommerceOrderItem, 'id'>>
   ): Promise<LedgerResponse> => localLedgerStore.bulkAddQuickCommerce(items),
 
+  bulkImportGmailResults: async (payload: {
+    uniqueQuickCommerce: Array<Record<string, unknown>>;
+    uniqueOtherExpenses: Array<Record<string, unknown>>;
+    syncedAt: string;
+    totalMatched: number;
+  }): Promise<LedgerResponse> => localLedgerStore.bulkImportGmailResults(payload),
+
   resetLedger: async (mode: 'sample' | 'empty'): Promise<LedgerResponse> =>
     localLedgerStore.resetLedger(mode),
 

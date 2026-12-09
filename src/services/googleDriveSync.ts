@@ -4,7 +4,8 @@ import { Browser } from '@capacitor/browser';
 import { mergeLedgers } from '../../shared/financeEngine';
 import type { Ledger } from '../types/finance';
 
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email';
+const DRIVE_SCOPE =
+  'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly';
 const DRIVE_FOLDER_NAME = 'ArthaLedger';
 const DRIVE_FILE_NAME = 'arthaledger-ledger.json';
 const ANDROID_REDIRECT_URI = 'com.arthaledger.app:/oauth2redirect';
@@ -127,7 +128,7 @@ function loadGsiScript(): Promise<void> {
   return gsiLoadPromise;
 }
 
-async function signInWeb(webClientId: string): Promise<DriveAuthState> {
+async function signInWeb(webClientId: string, forceConsent = false): Promise<DriveAuthState> {
   if (!webClientId.trim()) {
     throw new Error('Please enter your Google Web OAuth Client ID first.');
   }
@@ -152,7 +153,7 @@ async function signInWeb(webClientId: string): Promise<DriveAuthState> {
         });
       },
     });
-    client.requestAccessToken({ prompt: '' });
+    client.requestAccessToken({ prompt: forceConsent ? 'consent' : '' });
   });
 
   const email = await fetchUserEmail(tokenResp.access_token);
@@ -310,18 +311,18 @@ async function refreshAndroidToken(auth: DriveAuthState, androidClientId: string
   return updated;
 }
 
-export async function connectGoogleDrive(): Promise<DriveAuthState> {
+export async function connectGoogleDrive(forceConsent = false): Promise<DriveAuthState> {
   const cfg = getDriveConfig();
   if (isNativeAndroid()) {
     return signInAndroidPkce(cfg.androidClientId);
   }
-  return signInWeb(cfg.webClientId);
+  return signInWeb(cfg.webClientId, forceConsent);
 }
 
-async function ensureValidAccessToken(): Promise<DriveAuthState> {
+export async function ensureValidAccessToken(): Promise<DriveAuthState> {
   const auth = getDriveAuthState();
   if (!auth) {
-    throw new Error('Not connected to Google Drive');
+    throw new Error('Not connected to Google');
   }
   if (Date.now() < auth.expiresAt) {
     return auth;
@@ -332,9 +333,9 @@ async function ensureValidAccessToken(): Promise<DriveAuthState> {
     if (refreshed) return refreshed;
   }
   if (!isNativeAndroid() && cfg.webClientId) {
-    return signInWeb(cfg.webClientId);
+    return signInWeb(cfg.webClientId, false);
   }
-  throw new Error('Google Drive session expired. Please reconnect.');
+  throw new Error('Google session expired. Please reconnect.');
 }
 
 async function fetchUserEmail(accessToken: string): Promise<string | undefined> {
