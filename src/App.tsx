@@ -5,16 +5,19 @@ import {
   CreditCard,
   Download,
   LayoutDashboard,
+  Palette,
   RefreshCw,
   RotateCcw,
   Sparkles,
   TrendingUp,
   Upload,
+  User,
   Utensils,
   Wallet,
 } from 'lucide-react';
 import { api } from './api/client';
 import { AdvisorTab } from './components/AdvisorTab';
+import { ANIME_THEMES, AnimeAuraBackdrop, type AnimeThemeId } from './components/AnimeSystem';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
 import { InvestmentsTab } from './components/InvestmentsTab';
 import { LiabilitiesTab } from './components/LiabilitiesTab';
@@ -43,6 +46,8 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [incomeModalOpen, setIncomeModalOpen] = useState(false);
   const [incomeInput, setIncomeInput] = useState('');
+  const [nameInput, setNameInput] = useState('Loki');
+  const [themeInput, setThemeInput] = useState<AnimeThemeId>('jjk');
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [driveConnected, setDriveConnected] = useState(() => Boolean(getDriveAuthState()));
   const [syncingDrive, setSyncingDrive] = useState(false);
@@ -61,6 +66,8 @@ export function App() {
       setLedger(data.ledger);
       setReport(data.report);
       setIncomeInput(String(data.ledger.profile.monthlyIncome || 0));
+      setNameInput(data.ledger.profile.userName || 'Loki');
+      setThemeInput((data.ledger.profile.animeTheme as AnimeThemeId) || 'jjk');
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load financial data');
@@ -202,6 +209,9 @@ export function App() {
 
   if (!ledger || !report) return null;
 
+  const activeTheme: AnimeThemeId = (ledger.profile.animeTheme as AnimeThemeId) || 'jjk';
+  const userName = ledger.profile.userName || 'Loki';
+
   const navItems: Array<{ id: ActiveTab; label: string; icon: React.ReactNode; badge?: string }> = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={18} /> },
     {
@@ -224,7 +234,8 @@ export function App() {
   ];
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={activeTheme}>
+      <AnimeAuraBackdrop theme={activeTheme} />
       {/* Sidebar */}
       <aside className="sidebar no-print">
         <div className="brand">
@@ -284,23 +295,24 @@ export function App() {
       {/* Main Content */}
       <div className="main-area">
         <header className="topbar no-print">
-          <div>
+          <div className="topbar-title-group">
             <h1 className="page-title">
               {navItems.find((n) => n.id === activeTab)?.label}
             </h1>
+            <span className="mobile-user-sub">{userName} · ArthaLedger</span>
           </div>
 
           <div className="topbar-actions">
             {ledger.meta?.isSampleData ? (
               <div className="sample-pill">
-                <span>Viewing sample data</span>
+                <span>Sample data</span>
                 <button className="btn-primary-xs" onClick={() => handleReset('empty')}>
                   Start Fresh
                 </button>
               </div>
             ) : (
               <button className="btn-outline-sm" onClick={() => handleReset('sample')}>
-                <RotateCcw size={13} /> Load Sample Data
+                <RotateCcw size={13} /> Sample
               </button>
             )}
             <button
@@ -308,20 +320,18 @@ export function App() {
               onClick={() => setDriveModalOpen(true)}
             >
               <Cloud size={14} className={syncingDrive ? 'spin' : ''} />
-              {syncingDrive
-                ? 'Syncing...'
-                : driveConnected
-                ? 'Drive Synced'
-                : 'Connect Google Drive'}
+              {syncingDrive ? 'Syncing...' : driveConnected ? 'Drive Synced' : 'Drive Sync'}
             </button>
             <button
               className="btn-outline-sm"
               onClick={() => {
                 setIncomeInput(String(ledger.profile.monthlyIncome || 0));
+                setNameInput(ledger.profile.userName || 'Loki');
+                setThemeInput((ledger.profile.animeTheme as AnimeThemeId) || 'jjk');
                 setIncomeModalOpen(true);
               }}
             >
-              Income: ₹{(ledger.profile.monthlyIncome || 0).toLocaleString('en-IN')}
+              <User size={14} /> {userName} · ₹{(ledger.profile.monthlyIncome || 0).toLocaleString('en-IN')}
             </button>
           </div>
         </header>
@@ -369,21 +379,34 @@ export function App() {
         </main>
       </div>
 
-      {/* Quick Income Modal */}
+      {/* Quick Profile, Income & Anime Theme Modal */}
       {incomeModalOpen && (
         <div className="modal-backdrop" onClick={() => setIncomeModalOpen(false)}>
-          <div className="modal-card" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <form
               className="modal-form"
               onSubmit={async (e) => {
                 e.preventDefault();
-                await handleUpdateProfile({ monthlyIncome: Number(incomeInput) || 0 });
+                await handleUpdateProfile({
+                  userName: nameInput.trim() || 'Loki',
+                  animeTheme: themeInput,
+                  monthlyIncome: Number(incomeInput) || 0,
+                });
                 setIncomeModalOpen(false);
               }}
             >
-              <h3>Update Monthly Take-Home Income</h3>
+              <h3>Profile, Income &amp; Anime Theme</h3>
               <label>
-                Net Monthly Income (₹)
+                Your Name
+                <input
+                  required
+                  placeholder="Loki"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                />
+              </label>
+              <label>
+                Net Monthly Take-Home Income (₹)
                 <input
                   type="number"
                   min="0"
@@ -392,6 +415,32 @@ export function App() {
                   onChange={(e) => setIncomeInput(e.target.value)}
                 />
               </label>
+              <div className="theme-picker-block">
+                <span className="theme-picker-label">
+                  <Palette size={14} /> Anime Visual Aura
+                </span>
+                <div className="theme-grid">
+                  {ANIME_THEMES.map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      className={`theme-chip ${themeInput === t.id ? 'active' : ''}`}
+                      onClick={() => setThemeInput(t.id)}
+                    >
+                      <span
+                        className="theme-swatch"
+                        style={{
+                          background: `linear-gradient(135deg, ${t.particleColor}, ${t.secondaryParticle})`,
+                        }}
+                      />
+                      <div>
+                        <div className="theme-chip-title">{t.label}</div>
+                        <div className="theme-chip-sub">{t.animeRef}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="modal-actions">
                 <button
                   type="button"
@@ -401,7 +450,7 @@ export function App() {
                   Cancel
                 </button>
                 <button type="submit" className="btn-primary">
-                  Save Income
+                  Save Profile
                 </button>
               </div>
             </form>

@@ -390,7 +390,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
           <p className="empty-state">No Swiggy or Zepto orders match this filter.</p>
         ) : (
           <div className="table-wrap">
-            <table className="data-table">
+            <table className="data-table responsive-cards">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -405,8 +405,10 @@ export const QuickCommerceTab: React.FC<Props> = ({
               <tbody>
                 {visibleOrders.map((order) => (
                   <tr key={order.id}>
-                    <td className="tabular">{order.date}</td>
-                    <td>
+                    <td data-label="Date" className="tabular">
+                      {order.date}
+                    </td>
+                    <td data-label="Platform">
                       <span
                         className={`platform-badge ${
                           order.platform === 'Zepto' ? 'zepto' : 'swiggy'
@@ -415,7 +417,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
                         {order.platform}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Order">
                       <strong>{order.title}</strong>
                       {order.isLateNight && (
                         <span className="late-tag">
@@ -423,12 +425,14 @@ export const QuickCommerceTab: React.FC<Props> = ({
                         </span>
                       )}
                     </td>
-                    <td>{order.category}</td>
-                    <td className="tabular">
+                    <td data-label="Category">{order.category}</td>
+                    <td data-label="Amount" className="tabular">
                       <strong>{formatINR(order.amount)}</strong>
                     </td>
-                    <td className="tabular muted-sm">{formatINR(order.feesAndTip)}</td>
-                    <td>
+                    <td data-label="Fees" className="tabular muted-sm">
+                      {formatINR(order.feesAndTip)}
+                    </td>
+                    <td data-label="Remove">
                       <button
                         className="icon-btn-danger"
                         onClick={() => onDelete('quickCommerceOrders', order.id)}

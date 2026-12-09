@@ -1,18 +1,18 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   CreditCard,
   Home,
+  Landmark,
   Link2,
   Package,
   Plus,
   Shield,
   Sparkles,
   Trash2,
-  Landmark,
 } from 'lucide-react';
-import { formatINR, toMonthlyPremium } from '../../shared/financeEngine';
+import { computeRemainingMonths, formatINR, toMonthlyPremium } from '../../shared/financeEngine';
 import type {
   CollectionName,
   CreditCardBillItem,
@@ -42,13 +42,14 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
   const { liabilities } = report;
   const dedup = liabilities.deduplication;
+  const currentMonthStr = new Date().toISOString().slice(0, 7);
 
   // Form States
   const [ccForm, setCcForm] = useState({
     cardName: '',
     statementAmount: '',
     minimumDue: '',
-    billingMonth: new Date().toISOString().slice(0, 7),
+    billingMonth: currentMonthStr,
     dueDate: new Date().toISOString().slice(0, 10),
     autoDeduplicateLinkedEmis: true,
     apr: '40',
@@ -58,8 +59,8 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
     productName: '',
     merchantOrLender: '',
     monthlyEmi: '',
+    startDate: currentMonthStr,
     totalMonths: '12',
-    remainingMonths: '12',
     interestRate: '0',
     paymentSource: 'credit_card' as 'credit_card' | 'bank_nbfc',
     creditCardName: ledger.creditCardBills[0]?.cardName || '',
@@ -74,7 +75,8 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
     principalRemaining: '',
     interestRate: '11.5',
     monthlyEmi: '',
-    remainingMonths: '24',
+    startDate: currentMonthStr,
+    tenureMonths: '36',
     dueDay: '5',
   });
 
@@ -92,6 +94,26 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
     frequency: 'annual' as PremiumItem['frequency'],
     nextDueDate: new Date().toISOString().slice(0, 10),
   });
+
+  const computedLoanRemaining = useMemo(
+    () =>
+      computeRemainingMonths(
+        loanForm.startDate,
+        Number(loanForm.tenureMonths) || 0,
+        Number(loanForm.tenureMonths) || 0
+      ),
+    [loanForm.startDate, loanForm.tenureMonths]
+  );
+
+  const computedEmiRemaining = useMemo(
+    () =>
+      computeRemainingMonths(
+        emiForm.startDate,
+        Number(emiForm.totalMonths) || 0,
+        Number(emiForm.totalMonths) || 0
+      ),
+    [emiForm.startDate, emiForm.totalMonths]
+  );
 
   const handleLinkOverlap = async (emiId: string, billId: string, cardName: string) => {
     await onUpdate<ProductEmiItem>('productEmis', emiId, {
@@ -121,12 +143,15 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
   const handleAddEmi = async (e: React.FormEvent) => {
     e.preventDefault();
     const selectedBill = ledger.creditCardBills.find((b) => b.id === emiForm.creditCardBillId);
+    const totalMo = Number(emiForm.totalMonths) || 12;
+    const remMo = computeRemainingMonths(emiForm.startDate, totalMo, totalMo);
     await onAdd<Omit<ProductEmiItem, 'id'>>('productEmis', {
       productName: emiForm.productName.trim(),
-      merchantOrLender: emiForm.merchantOrLender.trim() || 'Merchant EMI',
+      merchantOrLender: emiForm.merchantOrLender.trim() || 'Merchant / Card EMI',
       monthlyEmi: Number(emiForm.monthlyEmi) || 0,
-      totalMonths: Number(emiForm.totalMonths) || 12,
-      remainingMonths: Number(emiForm.remainingMonths) || 12,
+      startDate: emiForm.startDate,
+      totalMonths: totalMo,
+      remainingMonths: remMo,
       interestRate: Number(emiForm.interestRate) || 0,
       paymentSource: emiForm.paymentSource,
       creditCardName:
@@ -147,13 +172,17 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
   const handleAddLoan = async (e: React.FormEvent) => {
     e.preventDefault();
+    const tenureMo = Number(loanForm.tenureMonths) || 12;
+    const remMo = computeRemainingMonths(loanForm.startDate, tenureMo, tenureMo);
     await onAdd<Omit<LoanItem, 'id'>>('loans', {
       name: loanForm.name.trim(),
       loanType: loanForm.loanType,
       principalRemaining: Number(loanForm.principalRemaining) || 0,
       interestRate: Number(loanForm.interestRate) || 0,
       monthlyEmi: Number(loanForm.monthlyEmi) || 0,
-      remainingMonths: Number(loanForm.remainingMonths) || 12,
+      startDate: loanForm.startDate,
+      tenureMonths: tenureMo,
+      remainingMonths: remMo,
       dueDay: Number(loanForm.dueDay) || 5,
     });
     setModalKind(null);
@@ -194,13 +223,13 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         <div className="dedup-banner-grid">
           <div>
             <div className="pill-good" style={{ marginBottom: 8 }}>
-              <Sparkles size={13} /> Smart Credit Card & Product EMI Deduplication Active
+              <Sparkles size={13} /> Smart Credit Card &amp; Gadget EMI Deduplication Active
             </div>
             <h2>True Monthly Liability: {formatINR(liabilities.netMonthlyLiabilities)}/mo</h2>
             <p className="muted-sm">
-              When a Product EMI is billed inside your Credit Card statement, counting both the full
-              card bill and the EMI double-counts your outflow. ArthaLedger tracks both separately
-              for tenure & due dates, while deducting overlaps automatically.
+              When a Gadget or Purchase EMI is billed inside your Credit Card statement,
+              ArthaLedger tracks its tenure separately while automatically subtracting the overlap so
+              nothing is double-counted.
             </p>
           </div>
           <div className="dedup-math-box tabular">
@@ -236,7 +265,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
               className="btn-primary-sm"
               onClick={() => handleLinkOverlap(ov.emiId, ov.billId, ov.cardName)}
             >
-              <Link2 size={13} /> Link & Deduplicate ({formatINR(ov.monthlyEmi)}/mo)
+              <Link2 size={13} /> Link &amp; Deduplicate ({formatINR(ov.monthlyEmi)}/mo)
             </button>
           </div>
         ))}
@@ -247,12 +276,12 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         <div className="filter-pills">
           {(
             [
-              ['all', 'All Liabilities'],
-              ['creditCards', `Credit Cards (${ledger.creditCardBills.length})`],
-              ['productEmis', `Product EMIs (${ledger.productEmis.length})`],
+              ['all', 'All'],
+              ['creditCards', `Card Bills (${ledger.creditCardBills.length})`],
+              ['productEmis', `Gadget EMIs (${ledger.productEmis.length})`],
               ['loans', `Loans (${ledger.loans.length})`],
-              ['rent', `Rent (${ledger.rents.length})`],
-              ['premiums', `Premiums (${ledger.premiums.length})`],
+              ['rent', `Housing (${ledger.rents.length})`],
+              ['premiums', `Insurance (${ledger.premiums.length})`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -267,10 +296,10 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
         <div className="add-btn-group">
           <button className="btn-outline-sm" onClick={() => setModalKind('creditCard')}>
-            <Plus size={14} /> CC Bill
+            <Plus size={14} /> Card Statement
           </button>
           <button className="btn-outline-sm" onClick={() => setModalKind('productEmi')}>
-            <Plus size={14} /> Product EMI
+            <Plus size={14} /> Gadget EMI
           </button>
           <button className="btn-outline-sm" onClick={() => setModalKind('loan')}>
             <Plus size={14} /> Loan
@@ -279,39 +308,39 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
             <Plus size={14} /> Rent
           </button>
           <button className="btn-outline-sm" onClick={() => setModalKind('premium')}>
-            <Plus size={14} /> Premium
+            <Plus size={14} /> Insurance
           </button>
         </div>
       </div>
 
-      {/* 1. Credit Card Bills */}
+      {/* 1. Credit Card Statements */}
       {showSection('creditCards') && (
         <section className="card">
           <div className="card-header">
             <div className="title-with-icon">
               <CreditCard size={18} className="icon-rose" />
               <div>
-                <h3>Credit Card Bills</h3>
+                <h3>Credit Card Statements</h3>
                 <p className="muted-sm">
-                  Statement totals with automatic deduction of linked Product EMIs
+                  Statement totals with automatic deduction of linked Gadget &amp; Purchase EMIs
                 </p>
               </div>
             </div>
             <button className="btn-primary-sm" onClick={() => setModalKind('creditCard')}>
-              <Plus size={14} /> Add CC Bill
+              <Plus size={14} /> Add Statement
             </button>
           </div>
 
           {ledger.creditCardBills.length === 0 ? (
-            <p className="empty-state">No credit card bills added yet.</p>
+            <p className="empty-state">No credit card statements added yet.</p>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data-table responsive-cards">
                 <thead>
                   <tr>
                     <th>Card</th>
                     <th>Statement Total</th>
-                    <th>Linked EMI Included</th>
+                    <th>Linked EMI Deducted</th>
                     <th>Non-EMI Spend</th>
                     <th>Due Date</th>
                     <th>Auto-Dedup</th>
@@ -326,15 +355,17 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     const nonEmi = bd?.nonEmiCardSpend ?? bill.statementAmount;
                     return (
                       <tr key={bill.id}>
-                        <td>
+                        <td data-label="Card">
                           <strong>{bill.cardName}</strong>
-                          <div className="muted-xs">{bill.billingMonth} · APR {bill.apr}%</div>
+                          <div className="muted-xs">
+                            {bill.billingMonth} · APR {bill.apr}%
+                          </div>
                         </td>
-                        <td className="tabular">
+                        <td data-label="Statement" className="tabular">
                           <strong>{formatINR(bill.statementAmount)}</strong>
                           <div className="muted-xs">Min {formatINR(bill.minimumDue)}</div>
                         </td>
-                        <td className="tabular">
+                        <td data-label="Linked EMI" className="tabular">
                           {dedupAmt > 0 ? (
                             <div>
                               <span className="pill-good">− {formatINR(dedupAmt)}</span>
@@ -346,9 +377,13 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             <span className="muted-sm">₹0</span>
                           )}
                         </td>
-                        <td className="tabular">{formatINR(nonEmi)}</td>
-                        <td className="tabular">{bill.dueDate}</td>
-                        <td>
+                        <td data-label="Non-EMI Spend" className="tabular">
+                          {formatINR(nonEmi)}
+                        </td>
+                        <td data-label="Due Date" className="tabular">
+                          {bill.dueDate}
+                        </td>
+                        <td data-label="Auto-Dedup">
                           <label className="toggle-inline">
                             <input
                               type="checkbox"
@@ -362,7 +397,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             <span>{bill.autoDeduplicateLinkedEmis !== false ? 'On' : 'Off'}</span>
                           </label>
                         </td>
-                        <td>
+                        <td data-label="Status">
                           <button
                             className={`status-btn ${bill.isPaid ? 'paid' : 'unpaid'}`}
                             onClick={() =>
@@ -374,10 +409,10 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             {bill.isPaid ? 'Paid ✓' : 'Unpaid'}
                           </button>
                         </td>
-                        <td>
+                        <td data-label="Remove">
                           <button
                             className="icon-btn-danger"
-                            title="Delete CC bill"
+                            title="Delete statement"
                             onClick={() => onDelete('creditCardBills', bill.id)}
                           >
                             <Trash2 size={15} />
@@ -393,83 +428,92 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         </section>
       )}
 
-      {/* 2. Product EMIs */}
+      {/* 2. Gadget & Purchase EMIs */}
       {showSection('productEmis') && (
         <section className="card">
           <div className="card-header">
             <div className="title-with-icon">
               <Package size={18} className="icon-amber" />
               <div>
-                <h3>Product EMIs</h3>
+                <h3>Gadget &amp; Purchase EMIs</h3>
                 <p className="muted-sm">
-                  Track gadgets/appliances EMIs & whether they are already inside a credit card bill
+                  Laptops, phones, appliances &amp; furniture EMIs (auto-calculates remaining months
+                  from start date + tenure)
                 </p>
               </div>
             </div>
             <button className="btn-primary-sm" onClick={() => setModalKind('productEmi')}>
-              <Plus size={14} /> Add Product EMI
+              <Plus size={14} /> Add Gadget EMI
             </button>
           </div>
 
           {ledger.productEmis.length === 0 ? (
-            <p className="empty-state">No product EMIs added yet.</p>
+            <p className="empty-state">No gadget or purchase EMIs added yet.</p>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data-table responsive-cards">
                 <thead>
                   <tr>
-                    <th>Product & Lender</th>
+                    <th>Purchase &amp; Lender</th>
                     <th>Monthly EMI</th>
-                    <th>Tenure Left</th>
-                    <th>Payment Source & Deduplication</th>
-                    <th>Included in CC Bill?</th>
+                    <th>Start &amp; Tenure Left</th>
+                    <th>Payment Source</th>
+                    <th>In CC Bill?</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {ledger.productEmis.map((emi) => {
                     const isDeduplicated = dedup.claimedEmiIds.includes(emi.id);
-                    const paidMonths = Math.max(0, emi.totalMonths - emi.remainingMonths);
+                    const remMonths = computeRemainingMonths(
+                      emi.startDate,
+                      emi.totalMonths,
+                      emi.remainingMonths
+                    );
+                    const paidMonths = Math.max(0, emi.totalMonths - remMonths);
                     return (
                       <tr key={emi.id}>
-                        <td>
+                        <td data-label="Purchase">
                           <strong>{emi.productName}</strong>
                           <div className="muted-xs">
-                            {emi.merchantOrLender} · {emi.interestRate === 0 ? 'No-Cost EMI' : `${emi.interestRate}%`}
+                            {emi.merchantOrLender} ·{' '}
+                            {emi.interestRate === 0 ? 'No-Cost EMI' : `${emi.interestRate}%`}
                           </div>
                         </td>
-                        <td className="tabular">
+                        <td data-label="Monthly EMI" className="tabular">
                           <strong>{formatINR(emi.monthlyEmi)}</strong>
                           <div className="muted-xs">Due {emi.dueDay}th</div>
                         </td>
-                        <td>
+                        <td data-label="Tenure Left">
                           <div className="tabular">
-                            {emi.remainingMonths} / {emi.totalMonths} mo left
+                            {remMonths} / {emi.totalMonths} mo left
+                            {emi.startDate && <span className="muted-xs"> · From {emi.startDate}</span>}
                           </div>
                           <div className="progress-track sm">
                             <div
                               className="progress-fill"
                               style={{
                                 width: `${emi.totalMonths > 0 ? (paidMonths / emi.totalMonths) * 100 : 0}%`,
-                                backgroundColor: '#6366f1',
+                                backgroundColor: 'var(--accent)',
                               }}
                             />
                           </div>
                         </td>
-                        <td>
+                        <td data-label="Source">
                           {isDeduplicated ? (
                             <span className="pill-good">
-                              <CheckCircle2 size={12} /> Deduplicated via {emi.creditCardName || 'CC Bill'}
+                              <CheckCircle2 size={12} /> Deduplicated via{' '}
+                              {emi.creditCardName || 'CC Bill'}
                             </span>
                           ) : emi.paymentSource === 'credit_card' ? (
                             <span className="pill-warn">
-                              On {emi.creditCardName || 'Card'} (Counted separately)
+                              On {emi.creditCardName || 'Card'} (Separate)
                             </span>
                           ) : (
                             <span className="pill-neutral">Bank / NBFC Auto-Debit</span>
                           )}
                         </td>
-                        <td>
+                        <td data-label="In CC Bill">
                           {emi.paymentSource === 'credit_card' ? (
                             <label className="toggle-inline">
                               <input
@@ -487,7 +531,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             <span className="muted-xs">N/A (Bank debit)</span>
                           )}
                         </td>
-                        <td>
+                        <td data-label="Remove">
                           <button
                             className="icon-btn-danger"
                             title="Delete EMI"
@@ -506,14 +550,14 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         </section>
       )}
 
-      {/* 3. Loans */}
+      {/* 3. Term & Personal Loans */}
       {showSection('loans') && (
         <section className="card">
           <div className="card-header">
             <div className="title-with-icon">
               <Landmark size={18} className="icon-indigo" />
               <div>
-                <h3>Loans</h3>
+                <h3>Term &amp; Personal Loans</h3>
                 <p className="muted-sm">
                   Total EMI: {formatINR(liabilities.loansMonthly)}/mo · Outstanding principal:{' '}
                   {formatINR(liabilities.totalLoanPrincipal)}
@@ -529,49 +573,76 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
             <p className="empty-state">No loans recorded.</p>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data-table responsive-cards">
                 <thead>
                   <tr>
                     <th>Loan</th>
                     <th>Type</th>
                     <th>Monthly EMI</th>
-                    <th>Principal Remaining</th>
-                    <th>Interest Rate</th>
-                    <th>Remaining</th>
+                    <th>Principal Left</th>
+                    <th>Rate</th>
+                    <th>Start &amp; Tenure Left</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {ledger.loans.map((loan) => (
-                    <tr key={loan.id}>
-                      <td>
-                        <strong>{loan.name}</strong>
-                        <div className="muted-xs">Due {loan.dueDay}th every month</div>
-                      </td>
-                      <td>
-                        <span className="pill-neutral">{loan.loanType}</span>
-                      </td>
-                      <td className="tabular">
-                        <strong>{formatINR(loan.monthlyEmi)}</strong>
-                      </td>
-                      <td className="tabular">{formatINR(loan.principalRemaining)}</td>
-                      <td className="tabular">
-                        <span className={loan.interestRate >= 12 ? 'pill-danger' : 'pill-neutral'}>
-                          {loan.interestRate}% p.a.
-                        </span>
-                      </td>
-                      <td className="tabular">{loan.remainingMonths} mo</td>
-                      <td>
-                        <button
-                          className="icon-btn-danger"
-                          title="Delete loan"
-                          onClick={() => onDelete('loans', loan.id)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {ledger.loans.map((loan) => {
+                    const remMo = computeRemainingMonths(
+                      loan.startDate,
+                      loan.tenureMonths,
+                      loan.remainingMonths
+                    );
+                    const totalTenure = loan.tenureMonths || remMo;
+                    const paidMo = Math.max(0, totalTenure - remMo);
+                    return (
+                      <tr key={loan.id}>
+                        <td data-label="Loan">
+                          <strong>{loan.name}</strong>
+                          <div className="muted-xs">Due {loan.dueDay}th every month</div>
+                        </td>
+                        <td data-label="Type">
+                          <span className="pill-neutral">{loan.loanType}</span>
+                        </td>
+                        <td data-label="Monthly EMI" className="tabular">
+                          <strong>{formatINR(loan.monthlyEmi)}</strong>
+                        </td>
+                        <td data-label="Principal Left" className="tabular">
+                          {formatINR(loan.principalRemaining)}
+                        </td>
+                        <td data-label="Interest Rate" className="tabular">
+                          <span className={loan.interestRate >= 12 ? 'pill-danger' : 'pill-neutral'}>
+                            {loan.interestRate}% p.a.
+                          </span>
+                        </td>
+                        <td data-label="Tenure Left" className="tabular">
+                          <div>
+                            {remMo} {totalTenure ? `/ ${totalTenure}` : ''} mo left
+                            {loan.startDate && <span className="muted-xs"> · From {loan.startDate}</span>}
+                          </div>
+                          {totalTenure > 0 && (
+                            <div className="progress-track sm">
+                              <div
+                                className="progress-fill"
+                                style={{
+                                  width: `${(paidMo / totalTenure) * 100}%`,
+                                  backgroundColor: 'var(--emerald)',
+                                }}
+                              />
+                            </div>
+                          )}
+                        </td>
+                        <td data-label="Remove">
+                          <button
+                            className="icon-btn-danger"
+                            title="Delete loan"
+                            onClick={() => onDelete('loans', loan.id)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -579,7 +650,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         </section>
       )}
 
-      {/* 4 & 5: Rent and Premiums side by side when viewing All */}
+      {/* 4 & 5: Housing & Rent and Insurance & Protection Plans */}
       {(showSection('rent') || showSection('premiums')) && (
         <div className={subTab === 'all' ? 'two-col-grid' : 'tab-stack'}>
           {showSection('rent') && (
@@ -588,7 +659,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                 <div className="title-with-icon">
                   <Home size={18} className="icon-sky" />
                   <div>
-                    <h3>Rent</h3>
+                    <h3>Housing &amp; Rent</h3>
                     <p className="muted-sm">Total {formatINR(liabilities.rentMonthly)}/mo</p>
                   </div>
                 </div>
@@ -630,18 +701,18 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                 <div className="title-with-icon">
                   <Shield size={18} className="icon-emerald" />
                   <div>
-                    <h3>Insurance & Other Premiums</h3>
+                    <h3>Insurance &amp; Protection Plans</h3>
                     <p className="muted-sm">
                       Monthly equivalent: {formatINR(liabilities.premiumsMonthly)}/mo
                     </p>
                   </div>
                 </div>
                 <button className="btn-primary-sm" onClick={() => setModalKind('premium')}>
-                  <Plus size={14} /> Add Premium
+                  <Plus size={14} /> Add Policy
                 </button>
               </div>
               {ledger.premiums.length === 0 ? (
-                <p className="empty-state">No premiums added.</p>
+                <p className="empty-state">No insurance policies added.</p>
               ) : (
                 <div className="compact-list">
                   {ledger.premiums.map((p) => {
@@ -651,7 +722,8 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                         <div>
                           <strong>{p.policyName}</strong>
                           <div className="muted-xs">
-                            {p.category} · {formatINR(p.amount)} ({p.frequency}) · Next {p.nextDueDate}
+                            {p.category} · {formatINR(p.amount)} ({p.frequency}) · Next{' '}
+                            {p.nextDueDate}
                           </div>
                         </div>
                         <div className="compact-right">
@@ -679,7 +751,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             {modalKind === 'creditCard' && (
               <form onSubmit={handleAddCc} className="modal-form">
-                <h3>Add Credit Card Bill</h3>
+                <h3>Add Credit Card Statement</h3>
                 <label>
                   Card Name
                   <input
@@ -736,14 +808,14 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                       setCcForm({ ...ccForm, autoDeduplicateLinkedEmis: e.target.checked })
                     }
                   />
-                  <span>Auto-deduplicate Product EMIs billed on this card</span>
+                  <span>Auto-deduplicate Gadget EMIs billed on this card</span>
                 </label>
                 <div className="modal-actions">
                   <button type="button" className="btn-ghost" onClick={() => setModalKind(null)}>
                     Cancel
                   </button>
                   <button type="submit" className="btn-primary">
-                    Save CC Bill
+                    Save Statement
                   </button>
                 </div>
               </form>
@@ -751,12 +823,12 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
             {modalKind === 'productEmi' && (
               <form onSubmit={handleAddEmi} className="modal-form">
-                <h3>Add Product EMI</h3>
+                <h3>Add Gadget / Purchase EMI</h3>
                 <label>
-                  Product Name
+                  Item Name
                   <input
                     required
-                    placeholder="e.g., iPhone 16 Pro / Sony TV"
+                    placeholder="e.g., iPhone 16 Pro / MacBook / Sony TV"
                     value={emiForm.productName}
                     onChange={(e) => setEmiForm({ ...emiForm, productName: e.target.value })}
                   />
@@ -781,7 +853,16 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     />
                   </label>
                   <label>
-                    Total Months
+                    Start Month
+                    <input
+                      required
+                      type="month"
+                      value={emiForm.startDate}
+                      onChange={(e) => setEmiForm({ ...emiForm, startDate: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Total Tenure (Mo)
                     <input
                       required
                       type="number"
@@ -790,16 +871,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                       onChange={(e) => setEmiForm({ ...emiForm, totalMonths: e.target.value })}
                     />
                   </label>
-                  <label>
-                    Remaining Months
-                    <input
-                      required
-                      type="number"
-                      min="0"
-                      value={emiForm.remainingMonths}
-                      onChange={(e) => setEmiForm({ ...emiForm, remainingMonths: e.target.value })}
-                    />
-                  </label>
+                </div>
+                <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
+                  Auto-calculated remaining: {computedEmiRemaining} / {emiForm.totalMonths || 0} months
                 </div>
                 <label>
                   Payment Source
@@ -821,7 +895,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                   <>
                     {ledger.creditCardBills.length > 0 ? (
                       <label>
-                        Link to Credit Card Bill
+                        Link to Credit Card Statement
                         <select
                           value={emiForm.creditCardBillId}
                           onChange={(e) => {
@@ -861,7 +935,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                         }
                       />
                       <span>
-                        This EMI is already included in the Credit Card statement (deduplicate from net total)
+                        Already included in the Credit Card statement (deduplicate from net total)
                       </span>
                     </label>
                   </>
@@ -872,7 +946,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     Cancel
                   </button>
                   <button type="submit" className="btn-primary">
-                    Save Product EMI
+                    Save Gadget EMI
                   </button>
                 </div>
               </form>
@@ -880,13 +954,13 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
             {modalKind === 'loan' && (
               <form onSubmit={handleAddLoan} className="modal-form">
-                <h3>Add Loan</h3>
+                <h3>Add Term / Personal Loan</h3>
                 <div className="form-row-2">
                   <label>
                     Loan Name
                     <input
                       required
-                      placeholder="e.g., Home Loan — SBI"
+                      placeholder="e.g., SBI Home Loan / HDFC Personal"
                       value={loanForm.name}
                       onChange={(e) => setLoanForm({ ...loanForm, name: e.target.value })}
                     />
@@ -931,7 +1005,31 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     />
                   </label>
                 </div>
-                <div className="form-row-3">
+                <div className="form-row-2">
+                  <label>
+                    Loan Start Month
+                    <input
+                      required
+                      type="month"
+                      value={loanForm.startDate}
+                      onChange={(e) => setLoanForm({ ...loanForm, startDate: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Total Tenure (Months)
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      value={loanForm.tenureMonths}
+                      onChange={(e) => setLoanForm({ ...loanForm, tenureMonths: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
+                  Auto-calculated remaining: {computedLoanRemaining} / {loanForm.tenureMonths || 0} months
+                </div>
+                <div className="form-row-2">
                   <label>
                     Interest Rate (% p.a.)
                     <input
@@ -944,17 +1042,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     />
                   </label>
                   <label>
-                    Remaining Months
-                    <input
-                      required
-                      type="number"
-                      min="1"
-                      value={loanForm.remainingMonths}
-                      onChange={(e) => setLoanForm({ ...loanForm, remainingMonths: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Due Day
+                    EMI Due Day
                     <input
                       type="number"
                       min="1"
@@ -977,7 +1065,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
             {modalKind === 'rent' && (
               <form onSubmit={handleAddRent} className="modal-form">
-                <h3>Add Rent</h3>
+                <h3>Add Housing / Rent</h3>
                 <label>
                   Property / Label
                   <input
@@ -1033,13 +1121,13 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
             {modalKind === 'premium' && (
               <form onSubmit={handleAddPremium} className="modal-form">
-                <h3>Add Insurance / Policy Premium</h3>
+                <h3>Add Insurance / Protection Plan</h3>
                 <div className="form-row-2">
                   <label>
                     Policy Name
                     <input
                       required
-                      placeholder="e.g., Star Health / Term Plan"
+                      placeholder="e.g., Star Health / Term Life Plan"
                       value={premForm.policyName}
                       onChange={(e) => setPremForm({ ...premForm, policyName: e.target.value })}
                     />
@@ -1105,7 +1193,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     Cancel
                   </button>
                   <button type="submit" className="btn-primary">
-                    Save Premium
+                    Save Policy
                   </button>
                 </div>
               </form>

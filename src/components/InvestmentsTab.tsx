@@ -219,7 +219,7 @@ export const InvestmentsTab: React.FC<Props> = ({
           <p className="empty-state">No savings accounts added yet.</p>
         ) : (
           <div className="table-wrap">
-            <table className="data-table">
+            <table className="data-table responsive-cards">
               <thead>
                 <tr>
                   <th>Account / Bucket</th>
@@ -233,18 +233,22 @@ export const InvestmentsTab: React.FC<Props> = ({
               <tbody>
                 {ledger.savingsAccounts.map((acc) => (
                   <tr key={acc.id}>
-                    <td>
+                    <td data-label="Account">
                       <strong>{acc.accountName}</strong>
                     </td>
-                    <td>
+                    <td data-label="Type">
                       <span className="pill-neutral">{acc.bucketType}</span>
                     </td>
-                    <td className="tabular">
+                    <td data-label="Balance" className="tabular">
                       <strong>{formatINR(acc.balance)}</strong>
                     </td>
-                    <td className="tabular">{formatINR(acc.monthlyContribution)}/mo</td>
-                    <td className="tabular">{acc.interestRate}% p.a.</td>
-                    <td>
+                    <td data-label="Monthly" className="tabular">
+                      {formatINR(acc.monthlyContribution)}/mo
+                    </td>
+                    <td data-label="Interest" className="tabular">
+                      {acc.interestRate}% p.a.
+                    </td>
+                    <td data-label="Remove">
                       <button
                         className="icon-btn-danger"
                         onClick={() => onDelete('savingsAccounts', acc.id)}
@@ -282,14 +286,14 @@ export const InvestmentsTab: React.FC<Props> = ({
           <p className="empty-state">No investments added yet.</p>
         ) : (
           <div className="table-wrap">
-            <table className="data-table">
+            <table className="data-table responsive-cards">
               <thead>
                 <tr>
                   <th>Asset / Fund</th>
                   <th>Category</th>
                   <th>Invested</th>
                   <th>Current Value</th>
-                  <th>Unrealized P&L</th>
+                  <th>Unrealized P&amp;L</th>
                   <th>Monthly SIP</th>
                   <th></th>
                 </tr>
@@ -300,25 +304,29 @@ export const InvestmentsTab: React.FC<Props> = ({
                   const pnlPct = inv.investedAmount > 0 ? (pnl / inv.investedAmount) * 100 : 0;
                   return (
                     <tr key={inv.id}>
-                      <td>
+                      <td data-label="Asset">
                         <strong>{inv.name}</strong>
                         <div className="muted-xs">Est. {inv.expectedAnnualReturn}% p.a.</div>
                       </td>
-                      <td>
+                      <td data-label="Category">
                         <span className="pill-neutral">{inv.category}</span>
                       </td>
-                      <td className="tabular">{formatINR(inv.investedAmount)}</td>
-                      <td className="tabular">
+                      <td data-label="Invested" className="tabular">
+                        {formatINR(inv.investedAmount)}
+                      </td>
+                      <td data-label="Current" className="tabular">
                         <strong>{formatINR(inv.currentValue)}</strong>
                       </td>
-                      <td className="tabular">
+                      <td data-label="P&L" className="tabular">
                         <span className={pnl >= 0 ? 'text-emerald' : 'text-rose'}>
                           {pnl >= 0 ? '+' : ''}
                           {formatINR(pnl)} ({pnlPct.toFixed(1)}%)
                         </span>
                       </td>
-                      <td className="tabular">{formatINR(inv.monthlySip)}/mo</td>
-                      <td>
+                      <td data-label="SIP" className="tabular">
+                        {formatINR(inv.monthlySip)}/mo
+                      </td>
+                      <td data-label="Remove">
                         <button
                           className="icon-btn-danger"
                           onClick={() => onDelete('investments', inv.id)}

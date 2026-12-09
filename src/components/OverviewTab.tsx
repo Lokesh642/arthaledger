@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { formatINR } from '../../shared/financeEngine';
 import type { ActiveTab, FinancialReport, Ledger } from '../types/finance';
+import { getAnimeRank } from './AnimeSystem';
 import { CashflowAllocationBar, DonutBreakdown, StabilityGauge } from './Charts';
 
 interface Props {
@@ -29,23 +30,49 @@ export const OverviewTab: React.FC<Props> = ({
 }) => {
   const { cashflow, liabilities, savingsAndInvestments, quickCommerce, stability, suggestions } =
     report;
+  const userName = report.profile.userName || 'Loki';
+  const animeRank = getAnimeRank(stability.score, userName);
 
   const liabilitySlices = [
-    { label: 'Loans', value: liabilities.loansMonthly, color: '#6366f1' },
+    { label: 'Term & Personal Loans', value: liabilities.loansMonthly, color: '#6366f1' },
     {
-      label: 'CC Bills (Non-EMI Spend)',
+      label: 'Card Bills (Non-EMI)',
       value: Math.max(0, liabilities.ccBillsTotal - liabilities.deduplicatedOverlapTotal),
       color: '#ec4899',
     },
-    { label: 'Product EMIs (All Active)', value: liabilities.productEmisMonthly, color: '#f59e0b' },
-    { label: 'Rent', value: liabilities.rentMonthly, color: '#0ea5e9' },
-    { label: 'Insurance Premiums (Mo.)', value: liabilities.premiumsMonthly, color: '#14b8a6' },
+    { label: 'Gadget & Purchase EMIs', value: liabilities.productEmisMonthly, color: '#f59e0b' },
+    { label: 'Housing & Rent', value: liabilities.rentMonthly, color: '#0ea5e9' },
+    { label: 'Insurance Plans (Mo.)', value: liabilities.premiumsMonthly, color: '#14b8a6' },
   ];
 
   const topSuggestions = suggestions.slice(0, 3);
 
   return (
     <div className="tab-stack">
+      {/* Hero Anime Power Banner */}
+      <section className="card anime-hero-card">
+        <div className="anime-hero-inner">
+          <div>
+            <div className="hero-eyebrow">
+              <span className={`anime-rank-badge ${animeRank.cls}`}>
+                {animeRank.icon} {animeRank.rank} · {animeRank.title}
+              </span>
+            </div>
+            <h2 className="hero-greeting">Welcome back, {userName}</h2>
+            <p className="muted-sm">{animeRank.quote}</p>
+          </div>
+          <div className="hero-quick-stats tabular">
+            <div className="hero-stat-pill">
+              <span>Power Score</span>
+              <strong>{stability.score}/100</strong>
+            </div>
+            <div className="hero-stat-pill">
+              <span>Net Worth</span>
+              <strong>{formatINR(cashflow.netWorth)}</strong>
+            </div>
+          </div>
+        </div>
+      </section>
       {/* Top KPI Grid */}
       <div className="kpi-grid">
         <div className="kpi-card">

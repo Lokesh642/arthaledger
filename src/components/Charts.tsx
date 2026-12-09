@@ -35,7 +35,7 @@ export const StabilityGauge: React.FC<GaugeProps> = ({ score, band }) => {
         <path
           d="M 24 92 A 66 66 0 0 1 156 92"
           fill="none"
-          stroke="#e2e8f0"
+          stroke="var(--track-bg)"
           strokeWidth="14"
           strokeLinecap="round"
         />

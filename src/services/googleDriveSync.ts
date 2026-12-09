@@ -53,9 +53,16 @@ export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 }
 
+const DEFAULT_WEB_CLIENT_ID = '36445642679-98n2jocql8d63upk7g22n36risqhha4s.apps.googleusercontent.com';
+const DEFAULT_ANDROID_CLIENT_ID = '36445642679-hvsjulu5laf12l7u4jmgill2gqb2epdf.apps.googleusercontent.com';
+
 export function getDriveConfig(): DriveConfig {
-  const envWeb = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_WEB_CLIENT_ID || '';
-  const envAndroid = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_ANDROID_CLIENT_ID || '';
+  const envWeb =
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_WEB_CLIENT_ID ||
+    DEFAULT_WEB_CLIENT_ID;
+  const envAndroid =
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_ANDROID_CLIENT_ID ||
+    DEFAULT_ANDROID_CLIENT_ID;
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (raw) {

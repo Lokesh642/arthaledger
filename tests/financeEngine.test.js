@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import {
   computeDeduplication,
   computeFinancialReport,
+  computeRemainingMonths,
   parseQuickCommerceText,
   toMonthlyPremium,
 } from '../shared/financeEngine.js';
@@ -127,14 +128,24 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(parsed[2].category, 'Groceries & Essentials');
   });
 
-  it('computes full financial stability report and actionable suggestions', () => {
+  it('computes remaining months from loan startDate and tenure', () => {
+    const ref = new Date(2026, 11, 10); // Dec 2026
+    assert.equal(computeRemainingMonths('2026-06', 24, 0, ref), 18);
+    assert.equal(computeRemainingMonths('2024-01', 12, 5, ref), 0);
+    assert.equal(computeRemainingMonths(undefined, undefined, 9, ref), 9);
+  });
+
+  it('computes full financial stability report and personalized suggestions', () => {
     const sample = createSampleLedger();
+    sample.profile.userName = 'Loki';
     const report = computeFinancialReport(sample, { month: '2026-12' });
 
+    assert.equal(report.profile.userName, 'Loki');
     assert.equal(report.liabilities.deduplicatedOverlapTotal, 8250);
     assert.ok(report.liabilities.netMonthlyLiabilities < report.liabilities.grossMonthlyLiabilities);
     assert.ok(report.stability.score >= 0 && report.stability.score <= 100);
     assert.ok(report.suggestions.length >= 3);
+    assert.ok(report.suggestions.some((s) => s.title.includes('Loki')));
     assert.equal(report.quickCommerce.orderCount, 10);
   });
 });

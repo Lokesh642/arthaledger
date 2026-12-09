@@ -33,6 +33,31 @@ export function toMonthlyPremium(amount, frequency) {
 }
 
 /**
+ * Compute remaining months from startDate (YYYY-MM or YYYY-MM-DD) and total tenure.
+ * Falls back to explicit remainingMonths when startDate/tenureMonths are omitted.
+ * @param {string|undefined} startDate
+ * @param {number|undefined} tenureMonths
+ * @param {number|undefined} fallbackRemaining
+ * @param {Date} [refDate]
+ * @returns {number}
+ */
+export function computeRemainingMonths(startDate, tenureMonths, fallbackRemaining, refDate = new Date()) {
+  const tenure = Number(tenureMonths);
+  if (startDate && /^\d{4}-\d{2}/.test(startDate) && tenure > 0) {
+    const [yStr, mStr] = startDate.split('-');
+    const startYear = Number(yStr);
+    const startMonth = Number(mStr);
+    if (startYear > 1900 && startMonth >= 1 && startMonth <= 12) {
+      const refYear = refDate.getFullYear();
+      const refMonth = refDate.getMonth() + 1;
+      const elapsed = Math.max(0, (refYear - startYear) * 12 + (refMonth - startMonth));
+      return Math.max(0, tenure - elapsed);
+    }
+  }
+  return Math.max(0, Number(fallbackRemaining) || 0);
+}
+
+/**
  * Format INR cleanly using Indian numbering system (1,25,000).
  * @param {number} amount
  * @returns {string}
@@ -55,7 +80,9 @@ export function formatINR(amount) {
  * @param {Array} creditCardBills
  */
 export function computeDeduplication(productEmis = [], creditCardBills = []) {
-  const activeEmis = productEmis.filter((e) => (Number(e.remainingMonths) || 0) > 0);
+  const activeEmis = productEmis.filter(
+    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths) > 0
+  );
   const claimedEmiIds = new Set();
   const billBreakdowns = [];
   const warnings = [];
@@ -276,13 +303,18 @@ export function computeFinancialReport(ledger, options = {}) {
   }
 
   // 1. Liabilities
-  const loansMonthly = loans.reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
-  const totalLoanPrincipal = loans.reduce(
+  const activeLoans = loans.filter(
+    (l) => computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths) > 0
+  );
+  const loansMonthly = activeLoans.reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
+  const totalLoanPrincipal = activeLoans.reduce(
     (s, l) => s + Math.max(0, Number(l.principalRemaining) || 0),
     0
   );
 
-  const activeProductEmis = productEmis.filter((e) => (Number(e.remainingMonths) || 0) > 0);
+  const activeProductEmis = productEmis.filter(
+    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths) > 0
+  );
   const productEmisMonthly = activeProductEmis.reduce(
     (s, e) => s + Math.max(0, Number(e.monthlyEmi) || 0),
     0
@@ -370,7 +402,16 @@ export function computeFinancialReport(ledger, options = {}) {
 
   // Net worth snapshot
   const totalAssets = totalLiquidSavings + totalPortfolioValue;
-  const totalDebtBalance = totalLoanPrincipal + ccBillsUnpaid + activeProductEmis.reduce((s, e) => s + (Number(e.monthlyEmi) || 0) * (Number(e.remainingMonths) || 0), 0);
+  const totalDebtBalance =
+    totalLoanPrincipal +
+    ccBillsUnpaid +
+    activeProductEmis.reduce(
+      (s, e) =>
+        s +
+        (Number(e.monthlyEmi) || 0) *
+          computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths),
+      0
+    );
   const netWorth = totalAssets - totalDebtBalance;
 
   // 5. Financial Stability Score (0-100 across 5 weighted pillars)
@@ -433,7 +474,9 @@ export function computeFinancialReport(ledger, options = {}) {
   else if (stabilityScore >= 45) stabilityBand = 'Moderate / Vulnerable';
 
   // 6. Personalized Suggestions & Tips Based on User's Report
+  const userName = String(profile.userName || '').trim() || 'Loki';
   const suggestions = generateSuggestions({
+    userName,
     monthlyIncome,
     dtiRatio,
     netMonthlyLiabilities,
@@ -463,6 +506,7 @@ export function computeFinancialReport(ledger, options = {}) {
   return {
     activeMonth,
     profile: {
+      userName,
       monthlyIncome,
       totalLiquidSavings,
       monthlySavingsGoal: Number(profile.monthlySavingsGoal) || 0,
@@ -622,8 +666,8 @@ function generateSuggestions(ctx) {
       tips.push({
         id: 'quick-commerce-trim',
         priority: qcPct > 8 ? 'high' : 'medium',
-        category: 'Swiggy & Zepto Habits',
-        title: `Trim Swiggy & Zepto spend (${formatINR(ctx.quickCommerce.totalSpend)} in ${ctx.activeMonth})`,
+        category: 'Food & Quick-Commerce Habits',
+        title: `${ctx.userName}, trim Swiggy & Zepto spend (${formatINR(ctx.quickCommerce.totalSpend)} in ${ctx.activeMonth})`,
         detail: `You placed ${ctx.quickCommerce.orderCount} orders averaging ${formatINR(ctx.quickCommerce.averageOrderValue)} (${qcPct.toFixed(1)}% of income; ${ctx.quickCommerce.impulseCount} snacks/late-night orders totaling ${formatINR(ctx.quickCommerce.impulseTotal)}). Cutting non-grocery delivery orders by 35% saves ${formatINR(cutTarget)}/mo — invested in a 12% SIP, that compounds to ~${formatINR(fv10Yr)} in 10 years.`,
         impactMonthly: cutTarget,
         actionLabel: 'Analyze Orders',
@@ -633,8 +677,8 @@ function generateSuggestions(ctx) {
       tips.push({
         id: 'quick-commerce-healthy',
         priority: 'info',
-        category: 'Swiggy & Zepto Habits',
-        title: `Swiggy & Zepto spend is well-contained (${qcPct.toFixed(1)}% of income)`,
+        category: 'Food & Quick-Commerce Habits',
+        title: `Nice discipline, ${ctx.userName} — Swiggy & Zepto is contained (${qcPct.toFixed(1)}% of income)`,
         detail: `${ctx.quickCommerce.orderCount} orders totaling ${formatINR(ctx.quickCommerce.totalSpend)} in ${ctx.activeMonth}. Batching Zepto grocery carts once a week can still save ~${formatINR(ctx.quickCommerce.feesTotal)}/mo in delivery & handling fees.`,
         impactMonthly: Math.round(ctx.quickCommerce.feesTotal),
         actionLabel: 'View Breakdown',

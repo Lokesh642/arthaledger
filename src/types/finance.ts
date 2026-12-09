@@ -3,6 +3,8 @@ import type { FinancialReport } from '../../shared/financeEngine';
 export type { FinancialReport };
 
 export interface UserProfile {
+  userName?: string;
+  animeTheme?: 'jjk' | 'demonslayer' | 'onepiece' | 'deathnote' | 'daylight';
   monthlyIncome: number;
   liquidSavings: number;
   monthlySavingsGoal: number;
@@ -16,6 +18,8 @@ export interface LoanItem {
   principalRemaining: number;
   interestRate: number;
   monthlyEmi: number;
+  startDate?: string;
+  tenureMonths?: number;
   remainingMonths: number;
   dueDay: number;
 }
@@ -25,6 +29,7 @@ export interface ProductEmiItem {
   productName: string;
   merchantOrLender: string;
   monthlyEmi: number;
+  startDate?: string;
   totalMonths: number;
   remainingMonths: number;
   interestRate: number;

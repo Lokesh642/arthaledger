@@ -66,6 +66,7 @@ export interface SuggestionItem {
 export interface FinancialReport {
   activeMonth: string;
   profile: {
+    userName: string;
     monthlyIncome: number;
     totalLiquidSavings: number;
     monthlySavingsGoal: number;
@@ -128,6 +129,12 @@ export interface FinancialReport {
 }
 
 export function normalizeName(s: string): string;
+export function computeRemainingMonths(
+  startDate?: string,
+  tenureMonths?: number,
+  fallbackRemaining?: number,
+  refDate?: Date
+): number;
 export function toMonthlyPremium(
   amount: number,
   frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual'
