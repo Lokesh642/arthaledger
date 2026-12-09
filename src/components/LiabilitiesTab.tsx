@@ -345,7 +345,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     const remMonths = computeRemainingMonths(
                       emi.startDate,
                       emi.totalMonths,
-                      emi.remainingMonths
+                      emi.remainingMonths,
+                      new Date(),
+                      emi.dueDay
                     );
                     const paidMonths = Math.max(0, emi.totalMonths - remMonths);
                     return (
@@ -477,7 +479,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                       const remMo = computeRemainingMonths(
                         loan.startDate,
                         loan.tenureMonths,
-                        loan.remainingMonths
+                        loan.remainingMonths,
+                        new Date(),
+                        loan.dueDay
                       );
                       const livePrincipal = computeLoanPrincipalRemaining(loan);
                       const totalTenure = loan.tenureMonths || remMo;

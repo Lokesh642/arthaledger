@@ -34,14 +34,23 @@ export function toMonthlyPremium(amount, frequency) {
 
 /**
  * Compute remaining months from startDate (YYYY-MM or YYYY-MM-DD) and total tenure.
+ * If dueDay is provided and today's date >= dueDay in the current month (and >= start month),
+ * the current month's EMI is counted as already paid/deducted.
  * Falls back to explicit remainingMonths when startDate/tenureMonths are omitted.
  * @param {string|undefined} startDate
  * @param {number|undefined} tenureMonths
  * @param {number|undefined} fallbackRemaining
  * @param {Date} [refDate]
+ * @param {number|undefined} [dueDay]
  * @returns {number}
  */
-export function computeRemainingMonths(startDate, tenureMonths, fallbackRemaining, refDate = new Date()) {
+export function computeRemainingMonths(
+  startDate,
+  tenureMonths,
+  fallbackRemaining,
+  refDate = new Date(),
+  dueDay
+) {
   const tenure = Number(tenureMonths);
   if (startDate && /^\d{4}-\d{2}/.test(startDate) && tenure > 0) {
     const [yStr, mStr] = startDate.split('-');
@@ -50,7 +59,12 @@ export function computeRemainingMonths(startDate, tenureMonths, fallbackRemainin
     if (startYear > 1900 && startMonth >= 1 && startMonth <= 12) {
       const refYear = refDate.getFullYear();
       const refMonth = refDate.getMonth() + 1;
-      const elapsed = Math.max(0, (refYear - startYear) * 12 + (refMonth - startMonth));
+      const monthDiff = (refYear - startYear) * 12 + (refMonth - startMonth);
+      let elapsed = Math.max(0, monthDiff);
+      const due = Number(dueDay);
+      if (monthDiff >= 0 && due >= 1 && due <= 31 && refDate.getDate() >= due) {
+        elapsed = Math.min(tenure, elapsed + 1);
+      }
       return Math.max(0, tenure - elapsed);
     }
   }
@@ -59,7 +73,7 @@ export function computeRemainingMonths(startDate, tenureMonths, fallbackRemainin
 
 /**
  * Auto-calculate remaining principal outstanding using totalLoanAmount, startDate,
- * tenureMonths, interestRate (% p.a.), and monthlyEmi via reducing-balance amortization.
+ * tenureMonths, interestRate (% p.a.), monthlyEmi, and dueDay via reducing-balance amortization.
  * Falls back to loan.principalRemaining if totalLoanAmount/startDate/tenureMonths are omitted.
  * @param {object} loan
  * @param {Date} [refDate]
@@ -70,7 +84,13 @@ export function computeLoanPrincipalRemaining(loan, refDate = new Date()) {
   const tenure = Number(loan?.tenureMonths) || 0;
 
   if (totalPrincipal > 0 && loan?.startDate && tenure > 0) {
-    const rem = computeRemainingMonths(loan.startDate, tenure, loan.remainingMonths, refDate);
+    const rem = computeRemainingMonths(
+      loan.startDate,
+      tenure,
+      loan.remainingMonths,
+      refDate,
+      loan.dueDay
+    );
     if (rem <= 0) return 0;
     const elapsed = Math.max(0, tenure - rem);
     if (elapsed === 0) return Math.round(totalPrincipal);
@@ -122,7 +142,8 @@ export function formatINR(amount) {
  */
 export function computeDeduplication(productEmis = [], creditCardBills = []) {
   const activeEmis = productEmis.filter(
-    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths) > 0
+    (e) =>
+      computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, new Date(), e.dueDay) > 0
   );
   const claimedEmiIds = new Set();
   const billBreakdowns = [];
@@ -447,6 +468,133 @@ export function computeLoanPrepayment(loan, extraMonthly = 0) {
 }
 
 /**
+ * Customizable Loan Prepayment & Preclosure Analyzer supporting:
+ * 1. 'annual_pct': Annual/FY lump-sum part payments capped at % of outstanding (e.g. 25% across 2 FYs) + optional preclosure
+ * 2. 'preclose_only': Direct total preclosure analysis (with optional preclosure fee %)
+ * 3. 'monthly_and_preclose': Monthly extra prepayment + optional preclosure at target month
+ *
+ * @param {object} loan
+ * @param {object} options
+ * @param {Date} [refDate]
+ */
+export function computeLoanPrepaymentPlan(loan, options = {}, refDate = new Date()) {
+  const mode = options.mode || 'monthly_and_preclose';
+  const principal = computeLoanPrincipalRemaining(loan, refDate);
+  const annualRate = Math.max(0, Number(loan?.interestRate) || 0);
+  const monthlyEmi = Math.max(0, Number(loan?.monthlyEmi) || 0);
+  const r = annualRate / 100 / 12;
+
+  const extraMonthly = mode === 'monthly_and_preclose' ? Math.max(0, Number(options.extraMonthly) || 0) : 0;
+  const annualPartPct = mode === 'annual_pct' ? Math.min(100, Math.max(0, Number(options.annualPartPct) || 0)) : 0;
+  const annualPartCount = mode === 'annual_pct' ? Math.min(10, Math.max(0, Math.round(Number(options.annualPartCount) || 0))) : 0;
+  const preclosePenaltyPct = Math.max(0, Number(options.preclosePenaltyPct) || 0);
+  const targetPrecloseMonth = Math.max(0, Math.round(Number(options.targetPrecloseMonth) || 0));
+
+  // Base schedule (regular EMIs only)
+  let baseBal = principal;
+  let baseMonths = 0;
+  let baseInterest = 0;
+  while (baseBal > 0.5 && baseMonths < 600 && monthlyEmi > 0) {
+    const interest = baseBal * r;
+    if (monthlyEmi <= interest && r > 0) {
+      baseMonths = 600;
+      break;
+    }
+    baseInterest += interest;
+    baseBal = Math.max(0, baseBal + interest - monthlyEmi);
+    baseMonths += 1;
+  }
+  baseInterest = Math.round(baseInterest);
+
+  const precloseNowTotal = Math.round(principal * (1 + preclosePenaltyPct / 100));
+  const precloseNowInterestSaved = Math.max(
+    0,
+    baseInterest - Math.round(principal * (preclosePenaltyPct / 100))
+  );
+
+  // Plan simulation
+  let bal = principal;
+  let planMonths = 0;
+  let planInterest = 0;
+  let totalPartPayments = 0;
+  let appliedAnnualCount = 0;
+  const partPaymentSchedule = [];
+  let remainingAtTargetPreclose = principal;
+
+  while (bal > 0.5 && planMonths < 600 && monthlyEmi > 0) {
+    planMonths += 1;
+    const interest = bal * r;
+    planInterest += interest;
+    bal = Math.max(0, bal + interest - (monthlyEmi + extraMonthly));
+
+    // Apply annual / FY part-payment every 12 months while under annualPartCount limit
+    if (
+      mode === 'annual_pct' &&
+      annualPartPct > 0 &&
+      appliedAnnualCount < annualPartCount &&
+      planMonths % 12 === 0 &&
+      bal > 0.5
+    ) {
+      appliedAnnualCount += 1;
+      const outstandingBefore = Math.round(bal);
+      const partPaymentAmount = Math.round(bal * (annualPartPct / 100));
+      bal = Math.max(0, bal - partPaymentAmount);
+      totalPartPayments += partPaymentAmount;
+      partPaymentSchedule.push({
+        yearIndex: appliedAnnualCount,
+        monthNumber: planMonths,
+        outstandingBefore,
+        partPaymentAmount,
+        outstandingAfter: Math.round(bal),
+      });
+    }
+
+    if (targetPrecloseMonth > 0 && planMonths === targetPrecloseMonth) {
+      remainingAtTargetPreclose = Math.round(bal);
+      break;
+    }
+  }
+
+  // If preclose_only or targetPrecloseMonth not set for annual_pct after last part payment
+  if (mode === 'annual_pct' && targetPrecloseMonth === 0 && partPaymentSchedule.length > 0) {
+    remainingAtTargetPreclose = partPaymentSchedule[partPaymentSchedule.length - 1].outstandingAfter;
+  } else if (targetPrecloseMonth === 0) {
+    remainingAtTargetPreclose = Math.round(bal);
+  }
+
+  const penaltyOnTarget =
+    targetPrecloseMonth > 0 || mode === 'preclose_only'
+      ? Math.round(remainingAtTargetPreclose * (preclosePenaltyPct / 100))
+      : 0;
+  const precloseAtTargetTotal = remainingAtTargetPreclose + penaltyOnTarget;
+
+  const totalPlanInterestWithFee = Math.round(planInterest) + penaltyOnTarget;
+
+  return {
+    mode,
+    principal,
+    annualRate,
+    monthlyEmi,
+    baseMonths,
+    baseInterest,
+    precloseNowTotal,
+    precloseNowInterestSaved,
+    planMonths: mode === 'preclose_only' ? 0 : planMonths,
+    planInterest: mode === 'preclose_only' ? 0 : totalPlanInterestWithFee,
+    monthsSaved:
+      mode === 'preclose_only' ? baseMonths : Math.max(0, baseMonths - planMonths),
+    interestSaved:
+      mode === 'preclose_only'
+        ? precloseNowInterestSaved
+        : Math.max(0, baseInterest - totalPlanInterestWithFee),
+    totalPartPayments,
+    partPaymentSchedule,
+    remainingAtTargetPreclose,
+    precloseAtTargetTotal,
+  };
+}
+
+/**
  * Compute upcoming due dates within windowDays across CC bills, loans, EMIs, rent, premiums, and friends.
  * @param {object} ledger
  * @param {Date} [refDate]
@@ -488,7 +636,10 @@ export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays
 
   for (const loan of ledger?.loans || []) {
     if (loan.deletedAt) continue;
-    if (computeRemainingMonths(loan.startDate, loan.tenureMonths, loan.remainingMonths, today) <= 0) continue;
+    if (
+      computeRemainingMonths(loan.startDate, loan.tenureMonths, loan.remainingMonths, today, loan.dueDay) <= 0
+    )
+      continue;
     const d = nextOccurrenceFromDay(loan.dueDay);
     pushIfInWindow({
       id: `due-loan-${loan.id}`,
@@ -502,7 +653,10 @@ export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays
 
   for (const emi of ledger?.productEmis || []) {
     if (emi.deletedAt || emi.paymentSource === 'credit_card') continue;
-    if (computeRemainingMonths(emi.startDate, emi.totalMonths, emi.remainingMonths, today) <= 0) continue;
+    if (
+      computeRemainingMonths(emi.startDate, emi.totalMonths, emi.remainingMonths, today, emi.dueDay) <= 0
+    )
+      continue;
     const d = nextOccurrenceFromDay(emi.dueDay);
     pushIfInWindow({
       id: `due-emi-${emi.id}`,
@@ -721,7 +875,7 @@ export function computeFinancialReport(ledger, options = {}) {
 
   // 1. Liabilities
   const activeLoans = loans.filter(
-    (l) => computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths) > 0
+    (l) => computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, new Date(), l.dueDay) > 0
   );
   const loansMonthly = activeLoans.reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
   const totalLoanPrincipal = activeLoans.reduce(
@@ -730,7 +884,7 @@ export function computeFinancialReport(ledger, options = {}) {
   );
 
   const activeProductEmis = productEmis.filter(
-    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths) > 0
+    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, new Date(), e.dueDay) > 0
   );
   const productEmisMonthly = activeProductEmis.reduce(
     (s, e) => s + Math.max(0, Number(e.monthlyEmi) || 0),

@@ -462,6 +462,7 @@ export const InvestmentsTab: React.FC<Props> = ({
                       <option value="Emergency Fund">Emergency Fund</option>
                       <option value="Bank Savings">Bank Savings</option>
                       <option value="Goal Savings">Goal Savings</option>
+                      <option value="PF Account">PF Account</option>
                       <option value="Cash">Cash</option>
                     </select>
                   </label>
@@ -492,7 +493,7 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Interest (% p.a.)
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.01"
                       min="0"
                       value={savForm.interestRate}
                       onChange={(e) => setSavForm({ ...savForm, interestRate: e.target.value })}

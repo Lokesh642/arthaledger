@@ -94,7 +94,7 @@ export interface PremiumItem extends SyncMetaFields {
 export interface SavingsAccountItem extends SyncMetaFields {
   id: string;
   accountName: string;
-  bucketType: 'Emergency Fund' | 'Bank Savings' | 'Goal Savings' | 'Cash';
+  bucketType: 'Emergency Fund' | 'Bank Savings' | 'Goal Savings' | 'PF Account' | 'Cash';
   balance: number;
   monthlyContribution: number;
   interestRate: number;

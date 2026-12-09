@@ -63,7 +63,7 @@ export const LiabilityModals: React.FC<Props> = ({
     merchantOrLender: '',
     monthlyEmi: '',
     startDate: currentMonthStr,
-    totalMonths: '12',
+    totalMonths: '',
     interestRate: '0',
     paymentSource: 'credit_card' as 'credit_card' | 'bank_nbfc',
     creditCardName: '',
@@ -79,7 +79,7 @@ export const LiabilityModals: React.FC<Props> = ({
     interestRate: '11.5',
     monthlyEmi: '',
     startDate: currentMonthStr,
-    tenureMonths: '36',
+    tenureMonths: '',
     dueDay: '5',
   });
 
@@ -119,7 +119,7 @@ export const LiabilityModals: React.FC<Props> = ({
         merchantOrLender: it?.merchantOrLender || '',
         monthlyEmi: it ? String(it.monthlyEmi) : '',
         startDate: it?.startDate || currentMonthStr,
-        totalMonths: it ? String(it.totalMonths) : '12',
+        totalMonths: it ? String(it.totalMonths) : '',
         interestRate: it ? String(it.interestRate) : '0',
         paymentSource: it?.paymentSource || 'credit_card',
         creditCardName: it?.creditCardName || activeBills[0]?.cardName || '',
@@ -133,10 +133,10 @@ export const LiabilityModals: React.FC<Props> = ({
         name: it?.name || '',
         loanType: it?.loanType || 'Personal',
         totalLoanAmount: it ? String(it.totalLoanAmount ?? it.principalRemaining ?? '') : '',
-        interestRate: it ? String(it.interestRate) : '11.5',
+        interestRate: it ? String(it.interestRate) : '',
         monthlyEmi: it ? String(it.monthlyEmi) : '',
         startDate: it?.startDate || currentMonthStr,
-        tenureMonths: it ? String(it.tenureMonths || it.remainingMonths || 36) : '36',
+        tenureMonths: it ? String(it.tenureMonths || it.remainingMonths || '') : '',
         dueDay: it ? String(it.dueDay) : '5',
       });
     } else if (modal.kind === 'rent') {
@@ -164,9 +164,11 @@ export const LiabilityModals: React.FC<Props> = ({
       computeRemainingMonths(
         loanForm.startDate,
         Number(loanForm.tenureMonths) || 0,
-        Number(loanForm.tenureMonths) || 0
+        Number(loanForm.tenureMonths) || 0,
+        new Date(),
+        Number(loanForm.dueDay) || undefined
       ),
-    [loanForm.startDate, loanForm.tenureMonths]
+    [loanForm.startDate, loanForm.tenureMonths, loanForm.dueDay]
   );
 
   const computedLoanPrincipal = useMemo(
@@ -179,6 +181,7 @@ export const LiabilityModals: React.FC<Props> = ({
         startDate: loanForm.startDate,
         tenureMonths: Number(loanForm.tenureMonths) || 0,
         remainingMonths: computedLoanRemaining,
+        dueDay: Number(loanForm.dueDay) || undefined,
       }),
     [loanForm, computedLoanRemaining]
   );
@@ -188,9 +191,11 @@ export const LiabilityModals: React.FC<Props> = ({
       computeRemainingMonths(
         emiForm.startDate,
         Number(emiForm.totalMonths) || 0,
-        Number(emiForm.totalMonths) || 0
+        Number(emiForm.totalMonths) || 0,
+        new Date(),
+        Number(emiForm.dueDay) || undefined
       ),
-    [emiForm.startDate, emiForm.totalMonths]
+    [emiForm.startDate, emiForm.totalMonths, emiForm.dueDay]
   );
 
   if (!modal) return null;
@@ -220,7 +225,8 @@ export const LiabilityModals: React.FC<Props> = ({
     e.preventDefault();
     const selectedBill = activeBills.find((b) => b.id === emiForm.creditCardBillId);
     const totalMo = Number(emiForm.totalMonths) || 12;
-    const remMo = computeRemainingMonths(emiForm.startDate, totalMo, totalMo);
+    const dueD = Number(emiForm.dueDay) || 15;
+    const remMo = computeRemainingMonths(emiForm.startDate, totalMo, totalMo, new Date(), dueD);
     const payload: Omit<ProductEmiItem, 'id'> = {
       productName: emiForm.productName.trim(),
       merchantOrLender: emiForm.merchantOrLender.trim() || 'Merchant / Card EMI',
@@ -240,7 +246,7 @@ export const LiabilityModals: React.FC<Props> = ({
           : null,
       includedInCardBill:
         emiForm.paymentSource === 'credit_card' ? emiForm.includedInCardBill : false,
-      dueDay: Number(emiForm.dueDay) || 15,
+      dueDay: dueD,
     };
     if (modal.kind === 'productEmi' && modal.editItem) {
       await onUpdate('productEmis', modal.editItem.id, payload);
@@ -254,7 +260,8 @@ export const LiabilityModals: React.FC<Props> = ({
     e.preventDefault();
     const tenureMo = Number(loanForm.tenureMonths) || 12;
     const totalAmt = Number(loanForm.totalLoanAmount) || 0;
-    const remMo = computeRemainingMonths(loanForm.startDate, tenureMo, tenureMo);
+    const dueD = Number(loanForm.dueDay) || 5;
+    const remMo = computeRemainingMonths(loanForm.startDate, tenureMo, tenureMo, new Date(), dueD);
     const estPrincipal = computeLoanPrincipalRemaining({
       totalLoanAmount: totalAmt,
       principalRemaining: totalAmt,
@@ -263,6 +270,7 @@ export const LiabilityModals: React.FC<Props> = ({
       startDate: loanForm.startDate,
       tenureMonths: tenureMo,
       remainingMonths: remMo,
+      dueDay: dueD,
     });
     const payload: Omit<LoanItem, 'id'> = {
       name: loanForm.name.trim(),
@@ -274,7 +282,7 @@ export const LiabilityModals: React.FC<Props> = ({
       startDate: loanForm.startDate,
       tenureMonths: tenureMo,
       remainingMonths: remMo,
-      dueDay: Number(loanForm.dueDay) || 5,
+      dueDay: dueD,
     };
     if (modal.kind === 'loan' && modal.editItem) {
       await onUpdate('loans', modal.editItem.id, payload);
@@ -448,6 +456,7 @@ export const LiabilityModals: React.FC<Props> = ({
                   required
                   type="number"
                   min="1"
+                  placeholder="e.g. 12"
                   value={emiForm.totalMonths}
                   onChange={(e) => setEmiForm({ ...emiForm, totalMonths: e.target.value })}
                 />
@@ -598,6 +607,7 @@ export const LiabilityModals: React.FC<Props> = ({
                   required
                   type="number"
                   min="1"
+                  placeholder="e.g. 36"
                   value={loanForm.tenureMonths}
                   onChange={(e) => setLoanForm({ ...loanForm, tenureMonths: e.target.value })}
                 />
@@ -613,8 +623,9 @@ export const LiabilityModals: React.FC<Props> = ({
                 <input
                   required
                   type="number"
-                  step="0.1"
+                  step="0.01"
                   min="0"
+                  placeholder="e.g. 22.07"
                   value={loanForm.interestRate}
                   onChange={(e) => setLoanForm({ ...loanForm, interestRate: e.target.value })}
                 />

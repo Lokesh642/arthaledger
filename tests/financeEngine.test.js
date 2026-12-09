@@ -9,6 +9,7 @@ import {
   computeFinancialReport,
   computeFriendLedgerSummary,
   computeLoanPrepayment,
+  computeLoanPrepaymentPlan,
   computeLoanPrincipalRemaining,
   computeMonthlyTrends,
   computeOtherExpensesSummary,
@@ -203,6 +204,38 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(report.quickCommerce.orderCount, 10);
   });
 
+  it('deducts current month when dueDay has passed and handles decimal rates like 22.07', () => {
+    const ref = new Date(2026, 11, 10); // Dec 10, 2026
+    // Due day 5 has passed -> Dec EMI also deducted (7 months elapsed -> 17 left)
+    assert.equal(computeRemainingMonths('2026-06', 24, 0, ref, 5), 17);
+    // Due day 15 has NOT passed -> 6 months elapsed -> 18 left
+    assert.equal(computeRemainingMonths('2026-06', 24, 0, ref, 15), 18);
+
+    const prinPassed = computeLoanPrincipalRemaining(
+      {
+        totalLoanAmount: 100000,
+        interestRate: 22.07,
+        monthlyEmi: 5200,
+        startDate: '2026-06',
+        tenureMonths: 24,
+        dueDay: 5,
+      },
+      ref
+    );
+    const prinNotPassed = computeLoanPrincipalRemaining(
+      {
+        totalLoanAmount: 100000,
+        interestRate: 22.07,
+        monthlyEmi: 5200,
+        startDate: '2026-06',
+        tenureMonths: 24,
+        dueDay: 15,
+      },
+      ref
+    );
+    assert.ok(prinPassed < prinNotPassed);
+  });
+
   it('computes loan prepayment months & interest saved', () => {
     const res = computeLoanPrepayment(
       { principalRemaining: 300000, interestRate: 13.5, monthlyEmi: 11200 },
@@ -210,6 +243,21 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     );
     assert.ok(res.monthsSaved > 5);
     assert.ok(res.interestSaved > 15000);
+
+    const fyPlan = computeLoanPrepaymentPlan(
+      { principalRemaining: 400000, interestRate: 14, monthlyEmi: 12000 },
+      { mode: 'annual_pct', annualPartPct: 25, annualPartCount: 2, preclosePenaltyPct: 0 }
+    );
+    assert.equal(fyPlan.partPaymentSchedule.length, 2);
+    assert.ok(fyPlan.monthsSaved > 0);
+    assert.ok(fyPlan.interestSaved > 0);
+
+    const precloseOnly = computeLoanPrepaymentPlan(
+      { principalRemaining: 200000, interestRate: 16, monthlyEmi: 8000 },
+      { mode: 'preclose_only', preclosePenaltyPct: 2 }
+    );
+    assert.equal(precloseOnly.precloseNowTotal, 204000);
+    assert.ok(precloseOnly.precloseNowInterestSaved > 0);
   });
 
   it('flags credit card utilization above 30% and tracks upcoming due dates & trends', () => {

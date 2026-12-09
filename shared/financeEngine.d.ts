@@ -75,17 +75,38 @@ export interface BudgetStatusRow {
   status: 'ok' | 'warning' | 'over' | 'unset';
 }
 
-export interface LoanPrepaymentResult {
+export interface LoanPrepaymentPlanOptions {
+  mode: 'annual_pct' | 'preclose_only' | 'monthly_and_preclose';
+  extraMonthly?: number;
+  annualPartPct?: number;
+  annualPartCount?: number;
+  preclosePenaltyPct?: number;
+  targetPrecloseMonth?: number;
+}
+
+export interface LoanPrepaymentPlanResult {
+  mode: 'annual_pct' | 'preclose_only' | 'monthly_and_preclose';
   principal: number;
   annualRate: number;
   monthlyEmi: number;
-  extraMonthly: number;
   baseMonths: number;
-  newMonths: number;
-  monthsSaved: number;
   baseInterest: number;
-  newInterest: number;
+  precloseNowTotal: number;
+  precloseNowInterestSaved: number;
+  planMonths: number;
+  planInterest: number;
+  monthsSaved: number;
   interestSaved: number;
+  totalPartPayments: number;
+  partPaymentSchedule: Array<{
+    yearIndex: number;
+    monthNumber: number;
+    outstandingBefore: number;
+    partPaymentAmount: number;
+    outstandingAfter: number;
+  }>;
+  remainingAtTargetPreclose: number;
+  precloseAtTargetTotal: number;
 }
 
 export interface QuickCommerceSummary {
@@ -231,7 +252,8 @@ export function computeRemainingMonths(
   startDate?: string,
   tenureMonths?: number,
   fallbackRemaining?: number,
-  refDate?: Date
+  refDate?: Date,
+  dueDay?: number
 ): number;
 export function computeLoanPrincipalRemaining(loan: any, refDate?: Date): number;
 export function toMonthlyPremium(
@@ -241,7 +263,26 @@ export function toMonthlyPremium(
 export function formatINR(amount: number): string;
 export function computeDeduplication(productEmis: any[], creditCardBills: any[]): DeduplicationResult;
 export function computeCreditUtilization(creditCardBills: any[]): CreditUtilizationSummary;
-export function computeLoanPrepayment(loan: any, extraMonthly: number): LoanPrepaymentResult;
+export function computeLoanPrepayment(
+  loan: any,
+  extraMonthly: number
+): {
+  principal: number;
+  annualRate: number;
+  monthlyEmi: number;
+  extraMonthly: number;
+  baseMonths: number;
+  newMonths: number;
+  monthsSaved: number;
+  baseInterest: number;
+  newInterest: number;
+  interestSaved: number;
+};
+export function computeLoanPrepaymentPlan(
+  loan: any,
+  options: LoanPrepaymentPlanOptions,
+  refDate?: Date
+): LoanPrepaymentPlanResult;
 export function computeUpcomingDueDates(ledger: any, refDate?: Date, windowDays?: number): UpcomingDueItem[];
 export function computeMonthlyTrends(ledger: any, refDate?: Date, monthsCount?: number): MonthlyTrendPoint[];
 export function computeQuickCommerceSummary(orders: any[], targetMonth?: string): QuickCommerceSummary;
