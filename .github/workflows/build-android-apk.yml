@@ -18,6 +18,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Accept Android SDK Licenses & Ensure Platform 37
+        run: |
+          SDK_BIN="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_BIN" ]; then
+            SDK_BIN="$(command -v sdkmanager || true)"
+          fi
+          if [ -n "$SDK_BIN" ]; then
+            yes | "$SDK_BIN" --licenses > /dev/null || true
+            "$SDK_BIN" "platforms;android-37" "platform-tools" || true
+          fi
       - run: npm ci
       - name: Build web bundle & sync Capacitor Android
         env:
@@ -29,8 +39,9 @@ jobs:
       - name: Build Debug APK
         working-directory: android
         run: |
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace
       - name: Print APK Signing SHA-1 for Google OAuth
         run: |
           echo "### Android APK SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
