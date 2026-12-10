@@ -55,13 +55,15 @@ export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 }
 
-const DEFAULT_WEB_CLIENT_ID = '36445642679-98n2jocql8d63upk7g22n36risqhha4s.apps.googleusercontent.com';
+const DELETED_WEB_CLIENT_ID = '36445642679-98n2jocql8d63upk7g22n36risqhha4s.apps.googleusercontent.com';
+const DEFAULT_WEB_CLIENT_ID = '36445642679-h54lprtnlnui4mhaub8l237gofn2ovhi.apps.googleusercontent.com';
 const DEFAULT_ANDROID_CLIENT_ID = '36445642679-hvsjulu5laf12l7u4jmgill2gqb2epdf.apps.googleusercontent.com';
 
 export function getDriveConfig(): DriveConfig {
+  const rawEnvWeb =
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_WEB_CLIENT_ID;
   const envWeb =
-    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_WEB_CLIENT_ID ||
-    DEFAULT_WEB_CLIENT_ID;
+    rawEnvWeb && rawEnvWeb !== DELETED_WEB_CLIENT_ID ? rawEnvWeb : DEFAULT_WEB_CLIENT_ID;
   const envAndroid =
     (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GOOGLE_ANDROID_CLIENT_ID ||
     DEFAULT_ANDROID_CLIENT_ID;
@@ -69,8 +71,12 @@ export function getDriveConfig(): DriveConfig {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DriveConfig>;
+      const cachedWeb =
+        parsed.webClientId && parsed.webClientId !== DELETED_WEB_CLIENT_ID
+          ? parsed.webClientId
+          : envWeb;
       return {
-        webClientId: parsed.webClientId || envWeb,
+        webClientId: cachedWeb,
         androidClientId: parsed.androidClientId || envAndroid,
         autoSync: parsed.autoSync !== false,
       };
