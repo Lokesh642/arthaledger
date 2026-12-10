@@ -211,7 +211,9 @@ export const QuickAddFab: React.FC<Props> = ({ onAdd, onAfterBulk }) => {
                         <input
                           required
                           type="number"
-                          min="1"
+                          step="0.01"
+                          inputMode="decimal"
+                          min="0.01"
                           value={qc.amount}
                           onChange={(e) => setQc({ ...qc, amount: e.target.value })}
                         />
@@ -278,7 +280,9 @@ export const QuickAddFab: React.FC<Props> = ({ onAdd, onAfterBulk }) => {
                         <input
                           required
                           type="number"
-                          min="1"
+                          step="0.01"
+                          inputMode="decimal"
+                          min="0.01"
                           value={exp.amount}
                           onChange={(e) => setExp({ ...exp, amount: e.target.value })}
                         />
@@ -339,7 +343,9 @@ export const QuickAddFab: React.FC<Props> = ({ onAdd, onAfterBulk }) => {
                         <input
                           required
                           type="number"
-                          min="1"
+                          step="0.01"
+                          inputMode="decimal"
+                          min="0.01"
                           value={fr.amount}
                           onChange={(e) => setFr({ ...fr, amount: e.target.value })}
                         />

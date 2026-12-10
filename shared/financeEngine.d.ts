@@ -2,6 +2,8 @@ export interface DeduplicationBillBreakdown {
   billId: string;
   cardName: string;
   statementAmount: number;
+  friendCoveredAmount: number;
+  yourBillAmount: number;
   deduplicatedEmiAmount: number;
   nonEmiCardSpend: number;
   linkedEmis: Array<{
@@ -171,6 +173,53 @@ export interface SuggestionItem {
   targetTab: 'overview' | 'liabilities' | 'expenses' | 'friends' | 'investments' | 'advisor';
 }
 
+export interface SavingsAccountBreakdown {
+  id: string;
+  accountName: string;
+  bucketType: string;
+  balance: number;
+  liquidAvailable: number;
+  lockedAmount: number;
+  ruleLabel: string;
+  nextEligibleDate?: string;
+  interestRate: number;
+  interestCreditFreq: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annual';
+  periodicInterest: number;
+  annualInterest: number;
+}
+
+export interface EndowmentPolicySummary {
+  id: string;
+  policyName: string;
+  startDate?: string;
+  payoutDate?: string;
+  contributionsPaid: number;
+  accruedValue: number;
+  expectedPayoutAmount: number;
+  yearsRemaining: number;
+}
+
+export interface GoalsSummary {
+  activeCount: number;
+  completedCount: number;
+  totalTarget: number;
+  totalSaved: number;
+  overallPct: number;
+  subTasksTotal: number;
+  subTasksDone: number;
+}
+
+export interface ParsedCreditCardBillCandidate {
+  sourceMessageId: string;
+  cardHint: string;
+  cardLast4?: string;
+  statementAmount: number;
+  minimumDue: number;
+  billingMonth: string;
+  dueDate: string;
+  subject: string;
+}
+
 export interface FinancialReport {
   activeMonth: string;
   profile: {
@@ -180,6 +229,8 @@ export interface FinancialReport {
     monthlyIncome: number;
     salaryCreditDay: number;
     totalLiquidSavings: number;
+    totalLockedSavings: number;
+    totalSavingsBalance: number;
     monthlySavingsGoal: number;
     targetEmergencyMonths: number;
   };
@@ -189,25 +240,36 @@ export interface FinancialReport {
     productEmisMonthly: number;
     activeProductEmisCount: number;
     ccBillsTotal: number;
+    ccBillsYourTotal: number;
+    ccFriendCoveredTotal: number;
     ccBillsUnpaid: number;
     rentMonthly: number;
     premiumsMonthly: number;
     grossMonthlyLiabilities: number;
     deduplicatedOverlapTotal: number;
     netMonthlyLiabilities: number;
+    debtFreeMonths: number;
+    debtFreeDate: string | null;
     deduplication: DeduplicationResult;
     creditUtilization: CreditUtilizationSummary;
   };
   savingsAndInvestments: {
     totalLiquidSavings: number;
+    totalLockedSavings: number;
+    totalSavingsBalance: number;
+    accountBreakdowns: SavingsAccountBreakdown[];
     monthlySavingsContribution: number;
     totalInvested: number;
     totalPortfolioValue: number;
+    endowmentAccruedValue: number;
+    endowmentProjectedPayout: number;
+    endowmentPolicies: EndowmentPolicySummary[];
     portfolioGain: number;
     portfolioGainPct: number;
     totalMonthlySip: number;
     assetAllocation: Record<string, number>;
   };
+  goals: GoalsSummary;
   quickCommerce: QuickCommerceSummary;
   otherExpenses: OtherExpensesSummary;
   friends: FriendLedgerSummary;
@@ -257,8 +319,26 @@ export function computeRemainingMonths(
   tenureMonths?: number,
   fallbackRemaining?: number,
   refDate?: Date,
-  dueDay?: number
+  dueDay?: number,
+  maturityDate?: string
 ): number;
+export function computeAccountLiquidBreakdown(acc: any, refDate?: Date): SavingsAccountBreakdown;
+export function computeEndowmentWealthSummary(
+  premiums: any[],
+  refDate?: Date
+): {
+  endowmentAccruedValue: number;
+  endowmentProjectedPayout: number;
+  policies: EndowmentPolicySummary[];
+};
+export function computeGoalsSummary(goals: any[]): GoalsSummary;
+export function parseGmailCreditCardBill(email: {
+  id: string;
+  from?: string;
+  subject?: string;
+  bodyText?: string;
+  dateIso?: string;
+}): ParsedCreditCardBillCandidate | null;
 export function computeLoanPrincipalRemaining(loan: any, refDate?: Date): number;
 export function toMonthlyPremium(
   amount: number,

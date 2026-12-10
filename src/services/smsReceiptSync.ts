@@ -7,6 +7,7 @@ import type { Ledger } from '../types/finance';
 
 interface SharedTextPluginInterface {
   consumePendingText(): Promise<{ text: string }>;
+  focusKeyboard(): Promise<void>;
   addListener(
     eventName: 'sharedTextReceived',
     listenerFunc: (event: { text: string }) => void
@@ -59,5 +60,14 @@ export async function listenForSharedSmsText(
     });
   } catch {
     return null;
+  }
+}
+
+export async function restoreMobileKeyboard(): Promise<void> {
+  if (!isAndroidNativeApp()) return;
+  try {
+    await SharedText.focusKeyboard();
+  } catch {
+    // ignore
   }
 }

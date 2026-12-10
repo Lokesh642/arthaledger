@@ -11,6 +11,9 @@ import {
   computeLoanPrepayment,
   computeLoanPrepaymentPlan,
   computeLoanPrincipalRemaining,
+  computeAccountLiquidBreakdown,
+  computeEndowmentWealthSummary,
+  computeGoalsSummary,
   computeMonthlyTrends,
   computeOtherExpensesSummary,
   computeRemainingMonths,
@@ -18,6 +21,7 @@ import {
   deduplicateImportedTransactions,
   formatMonthLabel,
   mergeLedgers,
+  parseGmailCreditCardBill,
   parseGmailReceiptMessage,
   parseQuickCommerceText,
   parseSmsBackupXmlOrText,
@@ -488,6 +492,146 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(parsed.candidates[0].payload.platform, 'Zomato');
     assert.equal(parsed.candidates[0].payload.amount, 510);
     assert.equal(parsed.candidates[0].transactionId, '556677889900');
+  });
+
+  it('supports loan maturityDate, manual decimal principal, PF cooldowns, 90% High-Yield apps, Endowment wealth & friend CC bill exclusion', () => {
+    // 1. Loan maturity date 2032-09-13 from 2026-12-10 -> 70 EMIs left; manual principal 89435.81 preserved
+    const remBeforeDue = computeRemainingMonths('2023-01', 120, 73, new Date('2026-12-10T10:00:00'), 13, '2032-09-13');
+    assert.equal(remBeforeDue, 70);
+    const remAfterDue = computeRemainingMonths('2023-01', 120, 73, new Date('2026-12-15T10:00:00'), 13, '2032-09-13');
+    assert.equal(remAfterDue, 69);
+
+    const canaraBal = computeLoanPrincipalRemaining({
+      totalLoanAmount: 100000,
+      principalRemaining: 89435.81,
+      useManualPrincipal: true,
+      startDate: '2023-01',
+      tenureMonths: 120,
+      maturityDate: '2032-09-13',
+      dueDay: 13,
+      monthlyEmi: 1717,
+      interestRate: 10.75,
+    });
+    assert.equal(canaraBal, 89435.81);
+
+    // 2. PF Account restrictions (max % & cooldown) + 90% High-Yield Daily interest app
+    const pfEligible = computeAccountLiquidBreakdown(
+      {
+        id: 'pf1',
+        accountName: 'EPFO',
+        bucketType: 'PF Account',
+        balance: 200000,
+        interestRate: 8.25,
+        pfMaxWithdrawPct: 75,
+        pfWithdrawFrequency: 'once_yearly',
+      },
+      new Date('2026-12-10T00:00:00Z')
+    );
+    assert.equal(pfEligible.liquidAvailable, 150000);
+    assert.equal(pfEligible.lockedAmount, 50000);
+
+    const pfCooldown = computeAccountLiquidBreakdown(
+      {
+        id: 'pf2',
+        accountName: 'EPFO Recent',
+        bucketType: 'PF Account',
+        balance: 200000,
+        interestRate: 8.25,
+        pfMaxWithdrawPct: 75,
+        pfWithdrawFrequency: 'once_yearly',
+        pfLastWithdrawalDate: '2026-06-01',
+      },
+      new Date('2026-12-10T00:00:00Z')
+    );
+    assert.equal(pfCooldown.liquidAvailable, 0);
+    assert.equal(pfCooldown.lockedAmount, 200000);
+
+    const hyApp = computeAccountLiquidBreakdown({
+      id: 'hy1',
+      accountName: 'Stable Money / 7% Daily App',
+      bucketType: 'High-Yield App',
+      balance: 100000,
+      interestRate: 7,
+      interestCreditFreq: 'daily',
+      instantWithdrawPct: 90,
+    });
+    assert.equal(hyApp.liquidAvailable, 90000);
+    assert.equal(hyApp.lockedAmount, 10000);
+    assert.ok(hyApp.periodicInterest > 18 && hyApp.periodicInterest < 20);
+
+    // 3. Endowment insurance wealth & friend CC bill exclusion + Gmail CC bill parsing
+    const endSummary = computeEndowmentWealthSummary(
+      [
+        {
+          id: 'p1',
+          policyName: 'LIC Jeevan Anand',
+          category: 'Endowment/ULIP',
+          amount: 24000,
+          frequency: 'annual',
+          startDate: '2022-01-01',
+          payoutDate: '2032-01-01',
+          expectedPayoutAmount: 450000,
+        },
+      ],
+      new Date('2026-12-10T00:00:00Z')
+    );
+    assert.ok(endSummary.endowmentAccruedValue > 0);
+    assert.equal(endSummary.endowmentProjectedPayout, 450000);
+
+    const ccBill = parseGmailCreditCardBill({
+      id: 'cc-mail-1',
+      from: 'estatement@axisbank.com',
+      subject: 'Your Axis Bank Credit Card statement ending XX9012',
+      bodyText: 'Total Amount Due: Rs. 14,500.00 Minimum Amount Due: Rs. 725.00 Due Date: 2026-12-25',
+      dateIso: '2026-12-05',
+    });
+    assert.equal(ccBill.cardLast4, '9012');
+    assert.equal(ccBill.statementAmount, 14500);
+
+    const friendReport = computeFinancialReport({
+      profile: { monthlySalary: 100000, monthlyIncome: 100000, targetEmergencyMonths: 6 },
+      loans: [],
+      productEmis: [],
+      creditCardBills: [
+        {
+          id: 'b-fr',
+          cardName: 'Axis Flipkart',
+          cardLast4: '9012',
+          statementAmount: 14500,
+          friendCoveredAmount: 14500,
+          friendName: 'Karthik',
+          minimumDue: 725,
+          billingMonth: '2026-12',
+          dueDate: '2026-12-25',
+          isPaid: false,
+          autoDeduplicateLinkedEmis: true,
+          apr: 40,
+        },
+      ],
+      rents: [],
+      premiums: [],
+      savingsAccounts: [],
+      investments: [],
+      goals: [
+        {
+          id: 'g1',
+          title: 'Marriage & Gold',
+          category: 'Wedding & Gold',
+          targetAmount: 350000,
+          savedAmount: 100000,
+          status: 'active',
+          subTasks: [
+            { id: 's1', title: 'Gold 6 poun', completed: false },
+            { id: 's2', title: 'Venue booking deposit', completed: true },
+          ],
+        },
+      ],
+      quickCommerceOrders: [],
+    });
+    assert.equal(friendReport.liabilities.ccBillsYourTotal, 0);
+    assert.equal(friendReport.liabilities.netMonthlyLiabilities, 0);
+    assert.equal(friendReport.goals.activeCount, 1);
+    assert.equal(friendReport.goals.subTasksDone, 1);
   });
 });
 

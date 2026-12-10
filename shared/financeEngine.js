@@ -33,24 +33,35 @@ export function toMonthlyPremium(amount, frequency) {
 }
 
 /**
- * Compute remaining months from startDate (YYYY-MM or YYYY-MM-DD) and total tenure.
- * If dueDay is provided and today's date >= dueDay in the current month (and >= start month),
+ * Compute remaining months from startDate (YYYY-MM or YYYY-MM-DD) and total tenure,
+ * or directly from an explicit maturityDate (YYYY-MM-DD) when provided.
+ * If dueDay is provided and today's date >= dueDay in the current month,
  * the current month's EMI is counted as already paid/deducted.
- * Falls back to explicit remainingMonths when startDate/tenureMonths are omitted.
- * @param {string|undefined} startDate
- * @param {number|undefined} tenureMonths
- * @param {number|undefined} fallbackRemaining
- * @param {Date} [refDate]
- * @param {number|undefined} [dueDay]
- * @returns {number}
  */
 export function computeRemainingMonths(
   startDate,
   tenureMonths,
   fallbackRemaining,
   refDate = new Date(),
-  dueDay
+  dueDay,
+  maturityDate
 ) {
+  if (maturityDate && /^\d{4}-\d{2}/.test(String(maturityDate))) {
+    const parts = String(maturityDate).split('-');
+    const matYear = Number(parts[0]);
+    const matMonth = Number(parts[1]);
+    const matDay = Number(parts[2]) || 1;
+    if (matYear > 1900 && matMonth >= 1 && matMonth <= 12) {
+      const refYear = refDate.getFullYear();
+      const refMonth = refDate.getMonth() + 1;
+      const monthDiff = (matYear - refYear) * 12 + (matMonth - refMonth);
+      if (monthDiff < 0) return 0;
+      const effectiveDueDay = Math.min(31, Math.max(1, Number(dueDay) || matDay));
+      const includesCurrentMonth = refDate.getDate() < effectiveDueDay ? 1 : 0;
+      return Math.max(0, monthDiff + includesCurrentMonth);
+    }
+  }
+
   const tenure = Number(tenureMonths);
   if (startDate && /^\d{4}-\d{2}/.test(startDate) && tenure > 0) {
     const [yStr, mStr] = startDate.split('-');
@@ -74,12 +85,15 @@ export function computeRemainingMonths(
 /**
  * Auto-calculate remaining principal outstanding using totalLoanAmount, startDate,
  * tenureMonths, interestRate (% p.a.), monthlyEmi, and dueDay via reducing-balance amortization.
- * Falls back to loan.principalRemaining if totalLoanAmount/startDate/tenureMonths are omitted.
+ * Returns exact manual principalRemaining when useManualPrincipal is enabled (preserving decimals).
  * @param {object} loan
  * @param {Date} [refDate]
  * @returns {number}
  */
 export function computeLoanPrincipalRemaining(loan, refDate = new Date()) {
+  if (loan?.useManualPrincipal && Number(loan?.principalRemaining) >= 0) {
+    return Math.max(0, Number(loan.principalRemaining) || 0);
+  }
   const totalPrincipal = Math.max(0, Number(loan?.totalLoanAmount) || 0);
   const tenure = Number(loan?.tenureMonths) || 0;
 
@@ -89,11 +103,12 @@ export function computeLoanPrincipalRemaining(loan, refDate = new Date()) {
       tenure,
       loan.remainingMonths,
       refDate,
-      loan.dueDay
+      loan.dueDay,
+      loan.maturityDate
     );
     if (rem <= 0) return 0;
     const elapsed = Math.max(0, tenure - rem);
-    if (elapsed === 0) return Math.round(totalPrincipal);
+    if (elapsed === 0) return totalPrincipal;
 
     const annualRate = Math.max(0, Number(loan?.interestRate) || 0);
     const r = annualRate / 100 / 12;
@@ -168,6 +183,11 @@ export function computeDeduplication(productEmis = [], creditCardBills = []) {
 
   for (const bill of creditCardBills) {
     const statementAmount = Math.max(0, Number(bill.statementAmount) || 0);
+    const friendCoveredAmount = Math.min(
+      statementAmount,
+      Math.max(0, Number(bill.friendCoveredAmount) || 0)
+    );
+    const yourBillAmount = Math.max(0, statementAmount - friendCoveredAmount);
     const billCardNorm = normalizeName(bill.cardName);
     const autoDedup = bill.autoDeduplicateLinkedEmis !== false;
 
@@ -200,13 +220,15 @@ export function computeDeduplication(productEmis = [], creditCardBills = []) {
     );
 
     let deduplicatedAmount = rawMatchedEmiSum;
-    if (rawMatchedEmiSum > statementAmount && matchedEmis.length > 0) {
-      deduplicatedAmount = statementAmount;
-      warnings.push({
-        billId: bill.id,
-        cardName: bill.cardName,
-        message: `Linked EMIs (${formatINR(rawMatchedEmiSum)}) exceed "${bill.cardName}" statement bill (${formatINR(statementAmount)}). Deduplication capped at ${formatINR(statementAmount)}.`,
-      });
+    if (rawMatchedEmiSum > yourBillAmount && matchedEmis.length > 0) {
+      deduplicatedAmount = yourBillAmount;
+      if (yourBillAmount > 0) {
+        warnings.push({
+          billId: bill.id,
+          cardName: bill.cardName,
+          message: `Linked EMIs (${formatINR(rawMatchedEmiSum)}) exceed your "${bill.cardName}" bill share (${formatINR(yourBillAmount)}). Deduplication capped at ${formatINR(yourBillAmount)}.`,
+        });
+      }
     }
 
     totalDeduplicated += deduplicatedAmount;
@@ -215,8 +237,10 @@ export function computeDeduplication(productEmis = [], creditCardBills = []) {
       billId: bill.id,
       cardName: bill.cardName,
       statementAmount,
+      friendCoveredAmount,
+      yourBillAmount,
       deduplicatedEmiAmount: deduplicatedAmount,
-      nonEmiCardSpend: Math.max(0, statementAmount - deduplicatedAmount),
+      nonEmiCardSpend: Math.max(0, yourBillAmount - deduplicatedAmount),
       linkedEmis: matchedEmis.map((e) => ({
         id: e.id,
         productName: e.productName,
@@ -656,11 +680,16 @@ export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays
 
   for (const bill of ledger?.creditCardBills || []) {
     if (bill.deletedAt || bill.isPaid || !bill.dueDate) continue;
+    const yourAmt = Math.max(
+      0,
+      (Number(bill.statementAmount) || 0) - (Number(bill.friendCoveredAmount) || 0)
+    );
+    if (yourAmt <= 0) continue;
     pushIfInWindow({
       id: `due-cc-${bill.id}`,
       kind: 'Credit Card',
       title: `${bill.cardName} Bill`,
-      amount: Number(bill.statementAmount) || 0,
+      amount: yourAmt,
       dueDate: bill.dueDate,
       targetTab: 'liabilities',
     });
@@ -669,7 +698,14 @@ export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays
   for (const loan of ledger?.loans || []) {
     if (loan.deletedAt) continue;
     if (
-      computeRemainingMonths(loan.startDate, loan.tenureMonths, loan.remainingMonths, today, loan.dueDay) <= 0
+      computeRemainingMonths(
+        loan.startDate,
+        loan.tenureMonths,
+        loan.remainingMonths,
+        today,
+        loan.dueDay,
+        loan.maturityDate
+      ) <= 0
     )
       continue;
     const d = nextOccurrenceFromDay(loan.dueDay);
@@ -766,7 +802,11 @@ export function computeMonthlyTrends(ledger, refDate = new Date(), monthsCount =
   const rentSum = rents.reduce((s, r) => s + Math.max(0, Number(r.monthlyAmount) || 0), 0);
   const premSum = premiums.reduce((s, p) => s + toMonthlyPremium(p.amount, p.frequency), 0);
   const ccDedup = computeDeduplication(productEmis, creditCardBills);
-  const ccBase = creditCardBills.reduce((s, b) => s + Math.max(0, Number(b.statementAmount) || 0), 0);
+  const ccBase = creditCardBills.reduce(
+    (s, b) =>
+      s + Math.max(0, (Number(b.statementAmount) || 0) - (Number(b.friendCoveredAmount) || 0)),
+    0
+  );
 
   const points = [];
   for (let i = monthsCount - 1; i >= 0; i -= 1) {
@@ -779,7 +819,7 @@ export function computeMonthlyTrends(ledger, refDate = new Date(), monthsCount =
     const loansForMonth = loans
       .filter((l) => {
         if (l.startDate && l.startDate > monthKey) return false;
-        return computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, dt) > 0;
+        return computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, dt, l.dueDay, l.maturityDate) > 0;
       })
       .reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
 
@@ -870,6 +910,184 @@ export function computeFriendLedgerSummary(transactions = []) {
   };
 }
 
+export function computeAccountLiquidBreakdown(acc, refDate = new Date()) {
+  const balance = Math.max(0, Number(acc?.balance) || 0);
+  const interestRate = Math.max(0, Number(acc?.interestRate) || 0);
+  const bucketType = acc?.bucketType || 'Bank Savings';
+  const freq =
+    acc?.interestCreditFreq ||
+    (bucketType === 'High-Yield App' ? 'daily' : bucketType === 'PF Account' ? 'annual' : 'monthly');
+
+  const annualInterest = Math.round(balance * (interestRate / 100));
+  const freqDivisor =
+    freq === 'daily' ? 365 : freq === 'weekly' ? 52 : freq === 'quarterly' ? 4 : freq === 'annual' ? 1 : 12;
+  const periodicInterest = Number(((balance * (interestRate / 100)) / freqDivisor).toFixed(2));
+
+  let liquidAvailable = balance;
+  let lockedAmount = 0;
+  let ruleLabel = '100% Instant Liquid';
+  let nextEligibleDate;
+
+  if (bucketType === 'PF Account') {
+    const pfFreq = acc?.pfWithdrawFrequency || 'once_yearly';
+    const maxPct = Math.min(
+      100,
+      Math.max(0, Number(acc?.pfMaxWithdrawPct !== undefined ? acc.pfMaxWithdrawPct : 75))
+    );
+    if (pfFreq === 'retirement_only') {
+      liquidAvailable = 0;
+      lockedAmount = balance;
+      ruleLabel = 'Locked until exit / retirement';
+    } else {
+      const cooldownDays = pfFreq === 'once_2_years' ? 730 : 365;
+      let inCooldown = false;
+      if (acc?.pfLastWithdrawalDate && /^\d{4}-\d{2}-\d{2}/.test(acc.pfLastWithdrawalDate)) {
+        const lastMs = Date.parse(`${acc.pfLastWithdrawalDate.slice(0, 10)}T00:00:00Z`);
+        if (!Number.isNaN(lastMs)) {
+          const nextMs = lastMs + cooldownDays * 86400000;
+          if (refDate.getTime() < nextMs) {
+            inCooldown = true;
+            nextEligibleDate = new Date(nextMs).toISOString().slice(0, 10);
+          }
+        }
+      }
+      if (inCooldown) {
+        liquidAvailable = 0;
+        lockedAmount = balance;
+        ruleLabel = `Cooldown until ${nextEligibleDate} (0% liquid)`;
+      } else {
+        liquidAvailable = Math.round((balance * maxPct) / 100);
+        lockedAmount = Math.max(0, balance - liquidAvailable);
+        ruleLabel = `${maxPct}% withdrawable (${pfFreq === 'once_2_years' ? 'once / 2 yrs' : 'once / yr'})`;
+      }
+    }
+  } else if (bucketType === 'High-Yield App') {
+    const instantPct = Math.min(
+      100,
+      Math.max(0, Number(acc?.instantWithdrawPct !== undefined ? acc.instantWithdrawPct : 90))
+    );
+    liquidAvailable = Math.round((balance * instantPct) / 100);
+    lockedAmount = Math.max(0, balance - liquidAvailable);
+    ruleLabel = `${instantPct}% instant · ${100 - instantPct}% payout hold`;
+  }
+
+  return {
+    id: acc?.id || '',
+    accountName: acc?.accountName || 'Account',
+    bucketType,
+    balance,
+    liquidAvailable,
+    lockedAmount,
+    ruleLabel,
+    nextEligibleDate,
+    interestRate,
+    interestCreditFreq: freq,
+    periodicInterest,
+    annualInterest,
+  };
+}
+
+export function computeEndowmentWealthSummary(premiums = [], refDate = new Date()) {
+  const policies = [];
+  let endowmentAccruedValue = 0;
+  let endowmentProjectedPayout = 0;
+
+  for (const p of premiums) {
+    if (p?.deletedAt || p?.category !== 'Endowment/ULIP') continue;
+    const expectedPayoutAmount = Math.max(0, Number(p.expectedPayoutAmount) || 0);
+    const hasDates = Boolean(p.startDate || p.payoutDate || expectedPayoutAmount > 0);
+    if (!hasDates) continue;
+
+    const monthlyEq = toMonthlyPremium(p.amount, p.frequency);
+    let elapsedMonths = 0;
+    if (p.startDate && /^\d{4}-\d{2}/.test(p.startDate)) {
+      const startMs = Date.parse(`${p.startDate.slice(0, 10)}T00:00:00Z`);
+      if (!Number.isNaN(startMs) && refDate.getTime() > startMs) {
+        elapsedMonths = Math.max(0, Math.floor((refDate.getTime() - startMs) / (30.4375 * 86400000)));
+      }
+    }
+    const contributionsPaid = Math.round(monthlyEq * elapsedMonths);
+
+    let yearsRemaining = 0;
+    let timeProgress = 0;
+    if (p.payoutDate && /^\d{4}-\d{2}/.test(p.payoutDate)) {
+      const payMs = Date.parse(`${p.payoutDate.slice(0, 10)}T00:00:00Z`);
+      if (!Number.isNaN(payMs)) {
+        yearsRemaining = Math.max(0, Number(((payMs - refDate.getTime()) / (365.25 * 86400000)).toFixed(1)));
+        if (p.startDate && /^\d{4}-\d{2}/.test(p.startDate)) {
+          const startMs = Date.parse(`${p.startDate.slice(0, 10)}T00:00:00Z`);
+          if (!Number.isNaN(startMs) && payMs > startMs) {
+            timeProgress = Math.min(1, Math.max(0.05, (refDate.getTime() - startMs) / (payMs - startMs)));
+          }
+        }
+      }
+    }
+
+    let accruedValue = contributionsPaid;
+    if (expectedPayoutAmount > 0) {
+      if (timeProgress > 0) {
+        accruedValue = Math.min(
+          expectedPayoutAmount,
+          Math.max(contributionsPaid, Math.round(expectedPayoutAmount * timeProgress * 0.78))
+        );
+      } else {
+        accruedValue = Math.min(expectedPayoutAmount, contributionsPaid);
+      }
+    }
+
+    endowmentAccruedValue += accruedValue;
+    endowmentProjectedPayout += expectedPayoutAmount;
+    policies.push({
+      id: p.id,
+      policyName: p.policyName,
+      startDate: p.startDate,
+      payoutDate: p.payoutDate,
+      contributionsPaid,
+      accruedValue,
+      expectedPayoutAmount,
+      yearsRemaining,
+    });
+  }
+
+  return { endowmentAccruedValue, endowmentProjectedPayout, policies };
+}
+
+export function computeGoalsSummary(goals = []) {
+  const active = (goals || []).filter((g) => !g?.deletedAt);
+  let activeCount = 0;
+  let completedCount = 0;
+  let totalTarget = 0;
+  let totalSaved = 0;
+  let subTasksTotal = 0;
+  let subTasksDone = 0;
+
+  for (const g of active) {
+    const tgt = Math.max(0, Number(g.targetAmount) || 0);
+    const sav = Math.max(0, Number(g.savedAmount) || 0);
+    totalTarget += tgt;
+    totalSaved += sav;
+
+    const tasks = Array.isArray(g.subTasks) ? g.subTasks : [];
+    subTasksTotal += tasks.length;
+    subTasksDone += tasks.filter((t) => Boolean(t.completed)).length;
+
+    const done = g.status === 'completed' || (tgt > 0 && sav >= tgt && tasks.every((t) => t.completed));
+    if (done) completedCount += 1;
+    else activeCount += 1;
+  }
+
+  const overallPct = totalTarget > 0 ? Math.min(100, (totalSaved / totalTarget) * 100) : 0;
+  return {
+    activeCount,
+    completedCount,
+    totalTarget,
+    totalSaved,
+    overallPct,
+    subTasksTotal,
+    subTasksDone,
+  };
+}
+
 /**
  * Full financial report, stability score (0-100), and tailored suggestions/tips.
  * @param {object} ledger
@@ -884,6 +1102,7 @@ export function computeFinancialReport(ledger, options = {}) {
   const premiums = (ledger?.premiums || []).filter((x) => !x.deletedAt);
   const savingsAccounts = (ledger?.savingsAccounts || []).filter((x) => !x.deletedAt);
   const investments = (ledger?.investments || []).filter((x) => !x.deletedAt);
+  const goals = (ledger?.goals || []).filter((x) => !x.deletedAt);
   const quickCommerceOrders = (ledger?.quickCommerceOrders || []).filter((x) => !x.deletedAt);
   const otherExpensesList = (ledger?.otherExpenses || []).filter((x) => !x.deletedAt);
   const friendTransactions = (ledger?.friendTransactions || []).filter((x) => !x.deletedAt);
@@ -906,30 +1125,58 @@ export function computeFinancialReport(ledger, options = {}) {
   }
 
   // 1. Liabilities
+  const nowRef = new Date();
   const activeLoans = loans.filter(
-    (l) => computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, new Date(), l.dueDay) > 0
+    (l) => computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, nowRef, l.dueDay, l.maturityDate) > 0
   );
   const loansMonthly = activeLoans.reduce((s, l) => s + Math.max(0, Number(l.monthlyEmi) || 0), 0);
   const totalLoanPrincipal = activeLoans.reduce(
-    (s, l) => s + computeLoanPrincipalRemaining(l),
+    (s, l) => s + computeLoanPrincipalRemaining(l, nowRef),
     0
   );
 
   const activeProductEmis = productEmis.filter(
-    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, new Date(), e.dueDay) > 0
+    (e) => computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, nowRef, e.dueDay) > 0
   );
   const productEmisMonthly = activeProductEmis.reduce(
     (s, e) => s + Math.max(0, Number(e.monthlyEmi) || 0),
     0
   );
 
+  const maxLoanMonths = activeLoans.reduce(
+    (mx, l) =>
+      Math.max(mx, computeRemainingMonths(l.startDate, l.tenureMonths, l.remainingMonths, nowRef, l.dueDay, l.maturityDate)),
+    0
+  );
+  const maxEmiMonths = activeProductEmis.reduce(
+    (mx, e) => Math.max(mx, computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, nowRef, e.dueDay)),
+    0
+  );
+  const debtFreeMonths = Math.max(maxLoanMonths, maxEmiMonths);
+  let debtFreeDate = null;
+  if (debtFreeMonths > 0) {
+    const dfDt = new Date(nowRef.getFullYear(), nowRef.getMonth() + debtFreeMonths, 1);
+    debtFreeDate = `${dfDt.getFullYear()}-${String(dfDt.getMonth() + 1).padStart(2, '0')}`;
+  }
+
   const ccBillsTotal = creditCardBills.reduce(
     (s, b) => s + Math.max(0, Number(b.statementAmount) || 0),
     0
   );
+  const ccFriendCoveredTotal = creditCardBills.reduce(
+    (s, b) =>
+      s + Math.min(Math.max(0, Number(b.statementAmount) || 0), Math.max(0, Number(b.friendCoveredAmount) || 0)),
+    0
+  );
+  const ccBillsYourTotal = Math.max(0, ccBillsTotal - ccFriendCoveredTotal);
   const ccBillsUnpaid = creditCardBills
     .filter((b) => !b.isPaid)
-    .reduce((s, b) => s + Math.max(0, Number(b.statementAmount) || 0), 0);
+    .reduce(
+      (s, b) =>
+        s +
+        Math.max(0, (Number(b.statementAmount) || 0) - (Number(b.friendCoveredAmount) || 0)),
+      0
+    );
 
   const rentMonthly = rents.reduce((s, r) => s + Math.max(0, Number(r.monthlyAmount) || 0), 0);
   const premiumsMonthly = premiums.reduce(
@@ -940,39 +1187,42 @@ export function computeFinancialReport(ledger, options = {}) {
   const deduplication = computeDeduplication(productEmis, creditCardBills);
 
   const grossMonthlyLiabilities =
-    loansMonthly + productEmisMonthly + ccBillsTotal + rentMonthly + premiumsMonthly;
+    loansMonthly + productEmisMonthly + ccBillsYourTotal + rentMonthly + premiumsMonthly;
   const netMonthlyLiabilities = Math.max(
     0,
     grossMonthlyLiabilities - deduplication.totalDeduplicated
   );
 
-  // 2. Savings & Investments
-  const totalSavingsAccounts = savingsAccounts.reduce(
-    (s, a) => s + Math.max(0, Number(a.balance) || 0),
-    0
-  );
+  // 2. Savings & Investments (incl. PF limits, 90% High-Yield Apps & Endowment Wealth)
+  const accountBreakdowns = savingsAccounts.map((a) => computeAccountLiquidBreakdown(a, nowRef));
+  const totalLiquidFromAccounts = accountBreakdowns.reduce((s, a) => s + a.liquidAvailable, 0);
+  const totalLockedSavings = accountBreakdowns.reduce((s, a) => s + a.lockedAmount, 0);
   const monthlySavingsContribution = savingsAccounts.reduce(
     (s, a) => s + Math.max(0, Number(a.monthlyContribution) || 0),
     0
   );
   const totalLiquidSavings =
     savingsAccounts.length > 0
-      ? totalSavingsAccounts
+      ? totalLiquidFromAccounts
       : Math.max(0, Number(profile.liquidSavings) || 0);
+  const totalSavingsBalance = totalLiquidSavings + totalLockedSavings;
+
+  const endowmentSummary = computeEndowmentWealthSummary(premiums, nowRef);
 
   const totalInvested = investments.reduce(
     (s, inv) => s + Math.max(0, Number(inv.investedAmount) || 0),
     0
   );
-  const totalPortfolioValue = investments.reduce(
+  const directPortfolioValue = investments.reduce(
     (s, inv) => s + Math.max(0, Number(inv.currentValue) || 0),
     0
   );
+  const totalPortfolioValue = directPortfolioValue + endowmentSummary.endowmentAccruedValue;
   const totalMonthlySip = investments.reduce(
     (s, inv) => s + Math.max(0, Number(inv.monthlySip) || 0),
     0
   );
-  const portfolioGain = totalPortfolioValue - totalInvested;
+  const portfolioGain = directPortfolioValue - totalInvested;
   const portfolioGainPct = totalInvested > 0 ? (portfolioGain / totalInvested) * 100 : 0;
 
   const assetAllocation = {};
@@ -980,6 +1230,11 @@ export function computeFinancialReport(ledger, options = {}) {
     const cat = inv.category || 'Other';
     assetAllocation[cat] = (assetAllocation[cat] || 0) + Math.max(0, Number(inv.currentValue) || 0);
   }
+  if (endowmentSummary.endowmentAccruedValue > 0) {
+    assetAllocation['Endowment / Insurance'] = endowmentSummary.endowmentAccruedValue;
+  }
+
+  const goalsSummary = computeGoalsSummary(goals);
 
   // 3. Swiggy & Zepto + Other Expenses + Friend Give/Get Back
   const quickCommerce = computeQuickCommerceSummary(quickCommerceOrders, activeMonth);
@@ -1006,13 +1261,13 @@ export function computeFinancialReport(ledger, options = {}) {
   const quickCommerceIncomePct =
     monthlyIncome > 0 ? (quickCommerce.totalSpend / monthlyIncome) * 100 : 0;
 
-  // Essential monthly baseline for emergency runway (net liabilities + basic living cushion)
+  // Essential monthly baseline for emergency runway uses TRUE liquid savings
   const essentialMonthlyBurn = Math.max(1, netMonthlyLiabilities);
   const emergencyRunwayMonths =
     netMonthlyLiabilities > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
 
-  // Net worth snapshot (includes net receivable/payable with friends)
-  const totalAssets = totalLiquidSavings + totalPortfolioValue + friends.totalToGetBack;
+  // Net worth snapshot includes locked PF/hold + Endowment accrued + Portfolio + Friend receivable
+  const totalAssets = totalSavingsBalance + totalPortfolioValue + friends.totalToGetBack;
   const totalDebtBalance =
     totalLoanPrincipal +
     ccBillsUnpaid +
@@ -1176,6 +1431,8 @@ export function computeFinancialReport(ledger, options = {}) {
       monthlyIncome,
       salaryCreditDay,
       totalLiquidSavings,
+      totalLockedSavings,
+      totalSavingsBalance,
       monthlySavingsGoal: Number(profile.monthlySavingsGoal) || 0,
       targetEmergencyMonths: Number(profile.targetEmergencyMonths) || 6,
     },
@@ -1185,25 +1442,36 @@ export function computeFinancialReport(ledger, options = {}) {
       productEmisMonthly,
       activeProductEmisCount: activeProductEmis.length,
       ccBillsTotal,
+      ccBillsYourTotal,
+      ccFriendCoveredTotal,
       ccBillsUnpaid,
       rentMonthly,
       premiumsMonthly,
       grossMonthlyLiabilities,
       deduplicatedOverlapTotal: deduplication.totalDeduplicated,
       netMonthlyLiabilities,
+      debtFreeMonths,
+      debtFreeDate,
       deduplication,
       creditUtilization,
     },
     savingsAndInvestments: {
       totalLiquidSavings,
+      totalLockedSavings,
+      totalSavingsBalance,
+      accountBreakdowns,
       monthlySavingsContribution,
       totalInvested,
       totalPortfolioValue,
+      endowmentAccruedValue: endowmentSummary.endowmentAccruedValue,
+      endowmentProjectedPayout: endowmentSummary.endowmentProjectedPayout,
+      endowmentPolicies: endowmentSummary.policies,
       portfolioGain,
       portfolioGainPct,
       totalMonthlySip,
       assetAllocation,
     },
+    goals: goalsSummary,
     quickCommerce,
     otherExpenses,
     friends,
@@ -1776,10 +2044,12 @@ export function mergeLedgers(localLedger, remoteLedger) {
     'loans',
     'productEmis',
     'creditCardBills',
+    'savedCreditCards',
     'rents',
     'premiums',
     'savingsAccounts',
     'investments',
+    'goals',
     'quickCommerceOrders',
     'otherExpenses',
     'friendTransactions',
@@ -2419,5 +2689,94 @@ export function deduplicateImportedTransactions(candidates = [], existingLedger 
     uniqueQuickCommerce,
     uniqueOtherExpenses,
     skippedDuplicates,
+  };
+}
+
+/**
+ * Parse a Gmail Credit Card Statement / Bill / Due Alert email for selective import in Liabilities.
+ * Extracts bank/card hint, last 4 digits, total amount due, minimum due, billing month, and due date.
+ * @param {object} email
+ */
+export function parseGmailCreditCardBill(email) {
+  const id = String(email?.id || '');
+  const from = String(email?.from || '');
+  const subject = String(email?.subject || '');
+  const bodyText = String(email?.bodyText || '');
+  const combined = `${subject}\n${bodyText}`;
+  if (!id || !combined.trim()) return null;
+
+  const isStatement =
+    /\b(e[\-\s]?statement|credit\s*card\s*statement|statement\s*(?:for|of)\s*(?:your|.*card)|total\s*amount\s*due|minimum\s*amount\s*due|credit\s*card\s*bill|bill\s*(?:generated|summary)|payment\s*due\s*date)\b/i.test(
+      combined
+    );
+  const isPaymentConfirm =
+    /\b(payment\s*(?:of\s*(?:₹|rs\.?|inr)[^\n]*?)?(?:received|credited)\s*(?:for|towards)|thank\s*you\s*for\s*your\s*payment\s*towards)\b/i.test(
+      combined
+    );
+  if (!isStatement || isPaymentConfirm) return null;
+
+  const totalMatch = combined.match(
+    /(?:total\s*amount\s*due|total\s*due|statement\s*(?:amount|balance|total)|bill\s*amount)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  const statementAmount = totalMatch
+    ? Number(totalMatch[1].replace(/,/g, ''))
+    : extractTransactionAmount(combined);
+  if (!statementAmount || Number.isNaN(statementAmount) || statementAmount <= 0 || statementAmount > 2500000) {
+    return null;
+  }
+
+  const minMatch = combined.match(
+    /(?:minimum\s*amount\s*due|min\.?\s*(?:amount\s*)?due)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  const minimumDue = minMatch ? Number(minMatch[1].replace(/,/g, '')) : Math.round(statementAmount * 0.05);
+
+  const last4Match = combined.match(
+    /(?:card\s*(?:no\.?|number)|ending(?:\s*(?:with|in))?|x{2,}|\*+)\s*[\-*xX]*([0-9]{4})\b/i
+  );
+  const cardLast4 = last4Match ? last4Match[1] : undefined;
+
+  let cardHint = 'Credit Card';
+  if (/amazon\s*pay\s*icici/i.test(combined)) cardHint = 'Amazon Pay ICICI';
+  else if (/flipkart\s*axis/i.test(combined)) cardHint = 'Flipkart Axis';
+  else if (/swiggy\s*hdfc/i.test(combined)) cardHint = 'Swiggy HDFC';
+  else if (/icici/i.test(combined) || /icici/i.test(from)) cardHint = 'ICICI Credit Card';
+  else if (/hdfc/i.test(combined) || /hdfc/i.test(from)) cardHint = 'HDFC Credit Card';
+  else if (/axis/i.test(combined) || /axis/i.test(from)) cardHint = 'Axis Credit Card';
+  else if (/sbi/i.test(combined) || /sbi/i.test(from)) cardHint = 'SBI Credit Card';
+  else if (/kotak/i.test(combined) || /kotak/i.test(from)) cardHint = 'Kotak Credit Card';
+  else if (/amex|american\s*express/i.test(combined)) cardHint = 'Amex Credit Card';
+
+  const dateIso =
+    email?.dateIso && /^\d{4}-\d{2}-\d{2}/.test(email.dateIso)
+      ? email.dateIso.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+  const billingMonth = dateIso.slice(0, 7);
+
+  let dueDate = dateIso;
+  const dueIsoMatch = combined.match(/due\s*(?:date|by|on)\s*[:\-]?\s*(20\d{2}-\d{2}-\d{2})/i);
+  const dueDmyMatch = combined.match(
+    /due\s*(?:date|by|on)\s*[:\-]?\s*(\d{2})[\/\-](\d{2})[\/\-](20\d{2})/i
+  );
+  if (dueIsoMatch) {
+    dueDate = dueIsoMatch[1];
+  } else if (dueDmyMatch) {
+    dueDate = `${dueDmyMatch[3]}-${dueDmyMatch[2]}-${dueDmyMatch[1]}`;
+  } else {
+    const dt = new Date(`${dateIso}T00:00:00Z`);
+    if (!Number.isNaN(dt.getTime())) {
+      dt.setUTCDate(dt.getUTCDate() + 18);
+      dueDate = dt.toISOString().slice(0, 10);
+    }
+  }
+
+  return {
+    sourceMessageId: id,
+    cardHint: cardLast4 ? `${cardHint} (••${cardLast4})` : cardHint,
+    cardLast4,
+    statementAmount,
+    minimumDue,
+    billingMonth,
+    dueDate,
+    subject: subject.replace(/^(re|fwd):\s*/i, '').trim().slice(0, 72),
   };
 }

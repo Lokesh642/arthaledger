@@ -37,10 +37,12 @@ export interface LoanItem extends SyncMetaFields {
   loanType: 'Home' | 'Car' | 'Personal' | 'Education' | 'Other';
   totalLoanAmount?: number;
   principalRemaining: number;
+  useManualPrincipal?: boolean;
   interestRate: number;
   monthlyEmi: number;
   startDate?: string;
   tenureMonths?: number;
+  maturityDate?: string;
   remainingMonths: number;
   dueDay: number;
 }
@@ -64,7 +66,11 @@ export interface ProductEmiItem extends SyncMetaFields {
 export interface CreditCardBillItem extends SyncMetaFields {
   id: string;
   cardName: string;
+  savedCardId?: string;
+  cardLast4?: string;
   statementAmount: number;
+  friendCoveredAmount?: number;
+  friendName?: string;
   minimumDue: number;
   creditLimit?: number;
   billingMonth: string;
@@ -72,6 +78,17 @@ export interface CreditCardBillItem extends SyncMetaFields {
   isPaid: boolean;
   autoDeduplicateLinkedEmis: boolean;
   apr: number;
+  sourceMessageId?: string;
+}
+
+export interface SavedCreditCardItem extends SyncMetaFields {
+  id: string;
+  cardName: string;
+  bankName?: string;
+  last4: string;
+  creditLimit?: number;
+  isActive?: boolean;
+  notes?: string;
 }
 
 export interface RentItem extends SyncMetaFields {
@@ -89,15 +106,29 @@ export interface PremiumItem extends SyncMetaFields {
   amount: number;
   frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
   nextDueDate: string;
+  startDate?: string;
+  payoutDate?: string;
+  expectedPayoutAmount?: number;
 }
 
 export interface SavingsAccountItem extends SyncMetaFields {
   id: string;
   accountName: string;
-  bucketType: 'Emergency Fund' | 'Bank Savings' | 'Goal Savings' | 'PF Account' | 'Cash';
+  bucketType:
+    | 'Emergency Fund'
+    | 'Bank Savings'
+    | 'Goal Savings'
+    | 'PF Account'
+    | 'High-Yield App'
+    | 'Cash';
   balance: number;
   monthlyContribution: number;
   interestRate: number;
+  interestCreditFreq?: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annual';
+  instantWithdrawPct?: number;
+  pfMaxWithdrawPct?: number;
+  pfWithdrawFrequency?: 'once_yearly' | 'once_2_years' | 'retirement_only';
+  pfLastWithdrawalDate?: string;
 }
 
 export interface InvestmentItem extends SyncMetaFields {
@@ -172,6 +203,34 @@ export interface FriendLedgerItem extends SyncMetaFields {
   settledDate?: string;
 }
 
+export interface GoalSubTask {
+  id: string;
+  title: string;
+  targetAmount?: number;
+  savedAmount?: number;
+  targetQtyLabel?: string;
+  savedQtyLabel?: string;
+  completed: boolean;
+}
+
+export interface FinancialGoalItem extends SyncMetaFields {
+  id: string;
+  title: string;
+  category:
+    | 'Wedding & Gold'
+    | 'Health & Dental'
+    | 'Gadget / Repair'
+    | 'Business / Venture'
+    | 'Bike / Travel'
+    | 'Custom';
+  targetAmount: number;
+  savedAmount: number;
+  targetDate?: string;
+  notes?: string;
+  status: 'active' | 'completed';
+  subTasks: GoalSubTask[];
+}
+
 export interface Ledger {
   meta?: {
     isSampleData?: boolean;
@@ -185,10 +244,12 @@ export interface Ledger {
   loans: LoanItem[];
   productEmis: ProductEmiItem[];
   creditCardBills: CreditCardBillItem[];
+  savedCreditCards?: SavedCreditCardItem[];
   rents: RentItem[];
   premiums: PremiumItem[];
   savingsAccounts: SavingsAccountItem[];
   investments: InvestmentItem[];
+  goals?: FinancialGoalItem[];
   quickCommerceOrders: QuickCommerceOrderItem[];
   otherExpenses?: OtherExpenseItem[];
   friendTransactions?: FriendLedgerItem[];
@@ -198,10 +259,12 @@ export type CollectionName =
   | 'loans'
   | 'productEmis'
   | 'creditCardBills'
+  | 'savedCreditCards'
   | 'rents'
   | 'premiums'
   | 'savingsAccounts'
   | 'investments'
+  | 'goals'
   | 'quickCommerceOrders'
   | 'otherExpenses'
   | 'friendTransactions';

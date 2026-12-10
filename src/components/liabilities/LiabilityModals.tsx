@@ -12,11 +12,13 @@ import type {
   PremiumItem,
   ProductEmiItem,
   RentItem,
+  SavedCreditCardItem,
 } from '../../types/finance';
 
 export type LiabilityModalState =
   | null
   | { kind: 'creditCard'; editItem?: CreditCardBillItem }
+  | { kind: 'savedCard'; editItem?: SavedCreditCardItem }
   | { kind: 'productEmi'; editItem?: ProductEmiItem }
   | { kind: 'loan'; editItem?: LoanItem }
   | { kind: 'rent'; editItem?: RentItem }
@@ -46,16 +48,33 @@ export const LiabilityModals: React.FC<Props> = ({
     () => ledger.creditCardBills.filter((b) => !b.deletedAt),
     [ledger.creditCardBills]
   );
+  const savedCards = useMemo(
+    () => (ledger.savedCreditCards || []).filter((c) => !c.deletedAt),
+    [ledger.savedCreditCards]
+  );
 
   const [ccForm, setCcForm] = useState({
+    savedCardId: '',
     cardName: '',
+    cardLast4: '',
     statementAmount: '',
+    friendCoveredAmount: '',
+    friendName: '',
     minimumDue: '',
     creditLimit: '',
     billingMonth: currentMonthStr,
     dueDate: new Date().toISOString().slice(0, 10),
     autoDeduplicateLinkedEmis: true,
     apr: '40',
+  });
+
+  const [savedCardForm, setSavedCardForm] = useState({
+    cardName: '',
+    bankName: '',
+    last4: '',
+    creditLimit: '',
+    isActive: true,
+    notes: '',
   });
 
   const [emiForm, setEmiForm] = useState({
@@ -76,10 +95,13 @@ export const LiabilityModals: React.FC<Props> = ({
     name: '',
     loanType: 'Personal' as LoanItem['loanType'],
     totalLoanAmount: '',
+    manualPrincipal: '',
+    useManualPrincipal: false,
     interestRate: '11.5',
     monthlyEmi: '',
     startDate: currentMonthStr,
     tenureMonths: '',
+    maturityDate: '',
     dueDay: '5',
   });
 
@@ -96,21 +118,43 @@ export const LiabilityModals: React.FC<Props> = ({
     amount: '',
     frequency: 'annual' as PremiumItem['frequency'],
     nextDueDate: new Date().toISOString().slice(0, 10),
+    startDate: '',
+    payoutDate: '',
+    expectedPayoutAmount: '',
   });
 
   useEffect(() => {
     if (!modal) return;
     if (modal.kind === 'creditCard') {
       const it = modal.editItem;
+      const defaultCard = !it && savedCards.length > 0 ? savedCards[0] : undefined;
       setCcForm({
-        cardName: it?.cardName || '',
+        savedCardId: it?.savedCardId || defaultCard?.id || '',
+        cardName: it?.cardName || defaultCard?.cardName || '',
+        cardLast4: it?.cardLast4 || defaultCard?.last4 || '',
         statementAmount: it ? String(it.statementAmount) : '',
+        friendCoveredAmount: it?.friendCoveredAmount ? String(it.friendCoveredAmount) : '',
+        friendName: it?.friendName || '',
         minimumDue: it ? String(it.minimumDue) : '',
-        creditLimit: it?.creditLimit ? String(it.creditLimit) : '',
+        creditLimit: it?.creditLimit
+          ? String(it.creditLimit)
+          : defaultCard?.creditLimit
+          ? String(defaultCard.creditLimit)
+          : '',
         billingMonth: it?.billingMonth || currentMonthStr,
         dueDate: it?.dueDate || new Date().toISOString().slice(0, 10),
         autoDeduplicateLinkedEmis: it ? it.autoDeduplicateLinkedEmis !== false : true,
         apr: it ? String(it.apr) : '40',
+      });
+    } else if (modal.kind === 'savedCard') {
+      const it = modal.editItem;
+      setSavedCardForm({
+        cardName: it?.cardName || '',
+        bankName: it?.bankName || '',
+        last4: it?.last4 || '',
+        creditLimit: it?.creditLimit ? String(it.creditLimit) : '',
+        isActive: it ? it.isActive !== false : true,
+        notes: it?.notes || '',
       });
     } else if (modal.kind === 'productEmi') {
       const it = modal.editItem;
@@ -133,10 +177,13 @@ export const LiabilityModals: React.FC<Props> = ({
         name: it?.name || '',
         loanType: it?.loanType || 'Personal',
         totalLoanAmount: it ? String(it.totalLoanAmount ?? it.principalRemaining ?? '') : '',
+        manualPrincipal: it ? String(it.principalRemaining ?? '') : '',
+        useManualPrincipal: Boolean(it?.useManualPrincipal),
         interestRate: it ? String(it.interestRate) : '',
         monthlyEmi: it ? String(it.monthlyEmi) : '',
         startDate: it?.startDate || currentMonthStr,
         tenureMonths: it ? String(it.tenureMonths || it.remainingMonths || '') : '',
+        maturityDate: it?.maturityDate || '',
         dueDay: it ? String(it.dueDay) : '5',
       });
     } else if (modal.kind === 'rent') {
@@ -155,9 +202,12 @@ export const LiabilityModals: React.FC<Props> = ({
         amount: it ? String(it.amount) : '',
         frequency: it?.frequency || 'annual',
         nextDueDate: it?.nextDueDate || new Date().toISOString().slice(0, 10),
+        startDate: it?.startDate || '',
+        payoutDate: it?.payoutDate || '',
+        expectedPayoutAmount: it?.expectedPayoutAmount ? String(it.expectedPayoutAmount) : '',
       });
     }
-  }, [modal, activeBills, currentMonthStr]);
+  }, [modal, activeBills, savedCards, currentMonthStr]);
 
   const computedLoanRemaining = useMemo(
     () =>
@@ -166,23 +216,27 @@ export const LiabilityModals: React.FC<Props> = ({
         Number(loanForm.tenureMonths) || 0,
         Number(loanForm.tenureMonths) || 0,
         new Date(),
-        Number(loanForm.dueDay) || undefined
+        Number(loanForm.dueDay) || undefined,
+        loanForm.maturityDate || undefined
       ),
-    [loanForm.startDate, loanForm.tenureMonths, loanForm.dueDay]
+    [loanForm.startDate, loanForm.tenureMonths, loanForm.dueDay, loanForm.maturityDate]
   );
 
   const computedLoanPrincipal = useMemo(
     () =>
-      computeLoanPrincipalRemaining({
-        totalLoanAmount: Number(loanForm.totalLoanAmount) || 0,
-        principalRemaining: Number(loanForm.totalLoanAmount) || 0,
-        interestRate: Number(loanForm.interestRate) || 0,
-        monthlyEmi: Number(loanForm.monthlyEmi) || 0,
-        startDate: loanForm.startDate,
-        tenureMonths: Number(loanForm.tenureMonths) || 0,
-        remainingMonths: computedLoanRemaining,
-        dueDay: Number(loanForm.dueDay) || undefined,
-      }),
+      loanForm.useManualPrincipal
+        ? Math.max(0, Number(loanForm.manualPrincipal) || 0)
+        : computeLoanPrincipalRemaining({
+            totalLoanAmount: Number(loanForm.totalLoanAmount) || 0,
+            principalRemaining: Number(loanForm.totalLoanAmount) || 0,
+            interestRate: Number(loanForm.interestRate) || 0,
+            monthlyEmi: Number(loanForm.monthlyEmi) || 0,
+            startDate: loanForm.startDate,
+            tenureMonths: Number(loanForm.tenureMonths) || 0,
+            maturityDate: loanForm.maturityDate || undefined,
+            remainingMonths: computedLoanRemaining,
+            dueDay: Number(loanForm.dueDay) || undefined,
+          }),
     [loanForm, computedLoanRemaining]
   );
 
@@ -202,9 +256,15 @@ export const LiabilityModals: React.FC<Props> = ({
 
   const submitCc = async (e: React.FormEvent) => {
     e.preventDefault();
+    const stmtAmt = Number(ccForm.statementAmount) || 0;
+    const friendAmt = Math.min(stmtAmt, Math.max(0, Number(ccForm.friendCoveredAmount) || 0));
     const payload: Omit<CreditCardBillItem, 'id'> = {
       cardName: ccForm.cardName.trim(),
-      statementAmount: Number(ccForm.statementAmount) || 0,
+      savedCardId: ccForm.savedCardId || undefined,
+      cardLast4: ccForm.cardLast4.trim() || undefined,
+      statementAmount: stmtAmt,
+      friendCoveredAmount: friendAmt > 0 ? friendAmt : undefined,
+      friendName: friendAmt > 0 ? ccForm.friendName.trim() || 'Friend' : undefined,
       minimumDue: Number(ccForm.minimumDue) || 0,
       creditLimit: Number(ccForm.creditLimit) || undefined,
       billingMonth: ccForm.billingMonth,
@@ -212,11 +272,30 @@ export const LiabilityModals: React.FC<Props> = ({
       isPaid: modal.kind === 'creditCard' && modal.editItem ? modal.editItem.isPaid : false,
       autoDeduplicateLinkedEmis: ccForm.autoDeduplicateLinkedEmis,
       apr: Number(ccForm.apr) || 40,
+      sourceMessageId: modal.kind === 'creditCard' ? modal.editItem?.sourceMessageId : undefined,
     };
     if (modal.kind === 'creditCard' && modal.editItem) {
       await onUpdate('creditCardBills', modal.editItem.id, payload);
     } else {
       await onAdd('creditCardBills', payload);
+    }
+    onClose();
+  };
+
+  const submitSavedCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload: Omit<SavedCreditCardItem, 'id'> = {
+      cardName: savedCardForm.cardName.trim(),
+      bankName: savedCardForm.bankName.trim() || undefined,
+      last4: savedCardForm.last4.replace(/\D/g, '').slice(-4),
+      creditLimit: Number(savedCardForm.creditLimit) || undefined,
+      isActive: savedCardForm.isActive,
+      notes: savedCardForm.notes.trim() || undefined,
+    };
+    if (modal.kind === 'savedCard' && modal.editItem) {
+      await onUpdate('savedCreditCards', modal.editItem.id, payload);
+    } else {
+      await onAdd('savedCreditCards', payload);
     }
     onClose();
   };
@@ -261,26 +340,39 @@ export const LiabilityModals: React.FC<Props> = ({
     const tenureMo = Number(loanForm.tenureMonths) || 12;
     const totalAmt = Number(loanForm.totalLoanAmount) || 0;
     const dueD = Number(loanForm.dueDay) || 5;
-    const remMo = computeRemainingMonths(loanForm.startDate, tenureMo, tenureMo, new Date(), dueD);
-    const estPrincipal = computeLoanPrincipalRemaining({
-      totalLoanAmount: totalAmt,
-      principalRemaining: totalAmt,
-      interestRate: Number(loanForm.interestRate) || 0,
-      monthlyEmi: Number(loanForm.monthlyEmi) || 0,
-      startDate: loanForm.startDate,
-      tenureMonths: tenureMo,
-      remainingMonths: remMo,
-      dueDay: dueD,
-    });
+    const matDate = loanForm.maturityDate.trim() || undefined;
+    const remMo = computeRemainingMonths(
+      loanForm.startDate,
+      tenureMo,
+      tenureMo,
+      new Date(),
+      dueD,
+      matDate
+    );
+    const estPrincipal = loanForm.useManualPrincipal
+      ? Math.max(0, Number(loanForm.manualPrincipal) || 0)
+      : computeLoanPrincipalRemaining({
+          totalLoanAmount: totalAmt,
+          principalRemaining: totalAmt,
+          interestRate: Number(loanForm.interestRate) || 0,
+          monthlyEmi: Number(loanForm.monthlyEmi) || 0,
+          startDate: loanForm.startDate,
+          tenureMonths: tenureMo,
+          maturityDate: matDate,
+          remainingMonths: remMo,
+          dueDay: dueD,
+        });
     const payload: Omit<LoanItem, 'id'> = {
       name: loanForm.name.trim(),
       loanType: loanForm.loanType,
       totalLoanAmount: totalAmt,
       principalRemaining: estPrincipal,
+      useManualPrincipal: loanForm.useManualPrincipal,
       interestRate: Number(loanForm.interestRate) || 0,
       monthlyEmi: Number(loanForm.monthlyEmi) || 0,
       startDate: loanForm.startDate,
       tenureMonths: tenureMo,
+      maturityDate: matDate,
       remainingMonths: remMo,
       dueDay: dueD,
     };
@@ -310,12 +402,19 @@ export const LiabilityModals: React.FC<Props> = ({
 
   const submitPrem = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isEndowment = premForm.category === 'Endowment/ULIP';
     const payload: Omit<PremiumItem, 'id'> = {
       policyName: premForm.policyName.trim(),
       category: premForm.category,
       amount: Number(premForm.amount) || 0,
       frequency: premForm.frequency,
       nextDueDate: premForm.nextDueDate,
+      startDate: isEndowment && premForm.startDate ? premForm.startDate : undefined,
+      payoutDate: isEndowment && premForm.payoutDate ? premForm.payoutDate : undefined,
+      expectedPayoutAmount:
+        isEndowment && premForm.expectedPayoutAmount
+          ? Number(premForm.expectedPayoutAmount) || 0
+          : undefined,
     };
     if (modal.kind === 'premium' && modal.editItem) {
       await onUpdate('premiums', modal.editItem.id, payload);
@@ -328,24 +427,137 @@ export const LiabilityModals: React.FC<Props> = ({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        {modal.kind === 'savedCard' && (
+          <form onSubmit={submitSavedCard} className="modal-form">
+            <h3>{modal.editItem ? 'Edit Saved Credit Card' : 'Add Credit Card to Directory'}</h3>
+            <div className="form-row-2">
+              <label>
+                Card Name
+                <input
+                  required
+                  placeholder="e.g., Amazon Pay ICICI"
+                  value={savedCardForm.cardName}
+                  onChange={(e) => setSavedCardForm({ ...savedCardForm, cardName: e.target.value })}
+                />
+              </label>
+              <label>
+                Last 4 Digits
+                <input
+                  required
+                  maxLength={4}
+                  inputMode="numeric"
+                  placeholder="1234"
+                  value={savedCardForm.last4}
+                  onChange={(e) => setSavedCardForm({ ...savedCardForm, last4: e.target.value })}
+                />
+              </label>
+            </div>
+            <div className="form-row-2">
+              <label>
+                Bank Name (Optional)
+                <input
+                  placeholder="e.g., ICICI / HDFC / Axis"
+                  value={savedCardForm.bankName}
+                  onChange={(e) => setSavedCardForm({ ...savedCardForm, bankName: e.target.value })}
+                />
+              </label>
+              <label>
+                Credit Limit (₹)
+                <input
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="150000"
+                  value={savedCardForm.creditLimit}
+                  onChange={(e) => setSavedCardForm({ ...savedCardForm, creditLimit: e.target.value })}
+                />
+              </label>
+            </div>
+            <label>
+              Notes (Optional)
+              <input
+                placeholder="e.g., Dormant card / Friend Desktop EMI card"
+                value={savedCardForm.notes}
+                onChange={(e) => setSavedCardForm({ ...savedCardForm, notes: e.target.value })}
+              />
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={savedCardForm.isActive}
+                onChange={(e) => setSavedCardForm({ ...savedCardForm, isActive: e.target.checked })}
+              />
+              <span>Card actively used for my own spends</span>
+            </label>
+            <div className="modal-actions">
+              <button type="button" className="btn-ghost" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary">
+                {modal.editItem ? 'Update Card' : 'Save Card'}
+              </button>
+            </div>
+          </form>
+        )}
+
         {modal.kind === 'creditCard' && (
           <form onSubmit={submitCc} className="modal-form">
             <h3>{modal.editItem ? 'Edit Credit Card Statement' : 'Add Credit Card Statement'}</h3>
-            <label>
-              Card Name
-              <input
-                required
-                placeholder="e.g., HDFC Millennia"
-                value={ccForm.cardName}
-                onChange={(e) => setCcForm({ ...ccForm, cardName: e.target.value })}
-              />
-            </label>
+            {savedCards.length > 0 && (
+              <label>
+                Select Saved Card
+                <select
+                  value={ccForm.savedCardId}
+                  onChange={(e) => {
+                    const picked = savedCards.find((c) => c.id === e.target.value);
+                    setCcForm({
+                      ...ccForm,
+                      savedCardId: e.target.value,
+                      cardName: picked ? picked.cardName : ccForm.cardName,
+                      cardLast4: picked ? picked.last4 : ccForm.cardLast4,
+                      creditLimit: picked?.creditLimit ? String(picked.creditLimit) : ccForm.creditLimit,
+                    });
+                  }}
+                >
+                  <option value="">-- Enter card manually --</option>
+                  {savedCards.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.cardName} (••{c.last4}) {c.isActive === false ? '· Unused' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="form-row-2">
+              <label>
+                Card Name
+                <input
+                  required
+                  placeholder="e.g., HDFC Millennia"
+                  value={ccForm.cardName}
+                  onChange={(e) => setCcForm({ ...ccForm, cardName: e.target.value })}
+                />
+              </label>
+              <label>
+                Last 4 Digits (Opt.)
+                <input
+                  maxLength={4}
+                  inputMode="numeric"
+                  placeholder="9012"
+                  value={ccForm.cardLast4}
+                  onChange={(e) => setCcForm({ ...ccForm, cardLast4: e.target.value })}
+                />
+              </label>
+            </div>
             <div className="form-row-3">
               <label>
                 Statement Total (₹)
                 <input
                   required
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={ccForm.statementAmount}
                   onChange={(e) => setCcForm({ ...ccForm, statementAmount: e.target.value })}
@@ -355,6 +567,8 @@ export const LiabilityModals: React.FC<Props> = ({
                 Minimum Due (₹)
                 <input
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={ccForm.minimumDue}
                   onChange={(e) => setCcForm({ ...ccForm, minimumDue: e.target.value })}
@@ -364,6 +578,8 @@ export const LiabilityModals: React.FC<Props> = ({
                 Credit Limit (₹)
                 <input
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   placeholder="Optional"
                   value={ccForm.creditLimit}
@@ -371,6 +587,42 @@ export const LiabilityModals: React.FC<Props> = ({
                 />
               </label>
             </div>
+            <div className="form-row-2">
+              <label>
+                Friend Has To Pay (₹)
+                <input
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="e.g., Desktop EMI share"
+                  value={ccForm.friendCoveredAmount}
+                  onChange={(e) => setCcForm({ ...ccForm, friendCoveredAmount: e.target.value })}
+                />
+              </label>
+              <label>
+                Friend Name (Optional)
+                <input
+                  placeholder="e.g., Karthik"
+                  value={ccForm.friendName}
+                  onChange={(e) => setCcForm({ ...ccForm, friendName: e.target.value })}
+                />
+              </label>
+            </div>
+            {Number(ccForm.statementAmount) > 0 && (
+              <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
+                Your liability share:{' '}
+                {formatINR(
+                  Math.max(
+                    0,
+                    (Number(ccForm.statementAmount) || 0) - (Number(ccForm.friendCoveredAmount) || 0)
+                  )
+                )}
+                {Number(ccForm.friendCoveredAmount) >= Number(ccForm.statementAmount)
+                  ? ' (100% covered by friend — excluded from your debt!)'
+                  : ''}
+              </div>
+            )}
             <div className="form-row-2">
               <label>
                 Billing Month
@@ -436,7 +688,9 @@ export const LiabilityModals: React.FC<Props> = ({
                 <input
                   required
                   type="number"
-                  min="1"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0.01"
                   value={emiForm.monthlyEmi}
                   onChange={(e) => setEmiForm({ ...emiForm, monthlyEmi: e.target.value })}
                 />
@@ -572,7 +826,9 @@ export const LiabilityModals: React.FC<Props> = ({
                 <input
                   required
                   type="number"
-                  min="1"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0.01"
                   value={loanForm.monthlyEmi}
                   onChange={(e) => setLoanForm({ ...loanForm, monthlyEmi: e.target.value })}
                 />
@@ -582,6 +838,8 @@ export const LiabilityModals: React.FC<Props> = ({
                 <input
                   required
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   placeholder="Sanctioned loan amount"
                   value={loanForm.totalLoanAmount}
@@ -591,7 +849,7 @@ export const LiabilityModals: React.FC<Props> = ({
                 />
               </label>
             </div>
-            <div className="form-row-2">
+            <div className="form-row-3">
               <label>
                 Loan Start Month
                 <input
@@ -602,7 +860,7 @@ export const LiabilityModals: React.FC<Props> = ({
                 />
               </label>
               <label>
-                Total Tenure (Months)
+                Total Tenure (Mo)
                 <input
                   required
                   type="number"
@@ -612,10 +870,43 @@ export const LiabilityModals: React.FC<Props> = ({
                   onChange={(e) => setLoanForm({ ...loanForm, tenureMonths: e.target.value })}
                 />
               </label>
+              <label>
+                Maturity Date (Opt.)
+                <input
+                  type="date"
+                  value={loanForm.maturityDate}
+                  onChange={(e) => setLoanForm({ ...loanForm, maturityDate: e.target.value })}
+                />
+              </label>
             </div>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={loanForm.useManualPrincipal}
+                onChange={(e) =>
+                  setLoanForm({ ...loanForm, useManualPrincipal: e.target.checked })
+                }
+              />
+              <span>Enter exact Current Outstanding Balance manually (Education / Moratorium loan)</span>
+            </label>
+            {loanForm.useManualPrincipal && (
+              <label>
+                Current Outstanding Balance (₹)
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="e.g., 89435.81"
+                  value={loanForm.manualPrincipal}
+                  onChange={(e) => setLoanForm({ ...loanForm, manualPrincipal: e.target.value })}
+                />
+              </label>
+            )}
             <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
-              Auto: {computedLoanRemaining} / {loanForm.tenureMonths || 0} mo left · Principal
-              Outstanding: {formatINR(computedLoanPrincipal)}
+              {loanForm.maturityDate ? `To ${loanForm.maturityDate}: ` : 'Auto: '}
+              {computedLoanRemaining} mo left · Outstanding: {formatINR(computedLoanPrincipal)}
             </div>
             <div className="form-row-2">
               <label>
@@ -670,6 +961,8 @@ export const LiabilityModals: React.FC<Props> = ({
                 <input
                   required
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={rentForm.monthlyAmount}
                   onChange={(e) => setRentForm({ ...rentForm, monthlyAmount: e.target.value })}
@@ -679,6 +972,8 @@ export const LiabilityModals: React.FC<Props> = ({
                 Security Deposit (₹)
                 <input
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={rentForm.securityDeposit}
                   onChange={(e) => setRentForm({ ...rentForm, securityDeposit: e.target.value })}
@@ -746,7 +1041,9 @@ export const LiabilityModals: React.FC<Props> = ({
                 <input
                   required
                   type="number"
-                  min="1"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0.01"
                   value={premForm.amount}
                   onChange={(e) => setPremForm({ ...premForm, amount: e.target.value })}
                 />
@@ -777,6 +1074,45 @@ export const LiabilityModals: React.FC<Props> = ({
                 />
               </label>
             </div>
+            {premForm.category === 'Endowment/ULIP' && (
+              <>
+                <div className="form-row-3">
+                  <label>
+                    Policy Start Date
+                    <input
+                      type="date"
+                      value={premForm.startDate}
+                      onChange={(e) => setPremForm({ ...premForm, startDate: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Payout / Maturity Date
+                    <input
+                      type="date"
+                      value={premForm.payoutDate}
+                      onChange={(e) => setPremForm({ ...premForm, payoutDate: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Expected Payout (₹)
+                    <input
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      min="0"
+                      placeholder="e.g., 500000"
+                      value={premForm.expectedPayoutAmount}
+                      onChange={(e) =>
+                        setPremForm({ ...premForm, expectedPayoutAmount: e.target.value })
+                      }
+                    />
+                  </label>
+                </div>
+                <div className="pill-good" style={{ alignSelf: 'flex-start' }}>
+                  Accrued Endowment value reflects under Wealth &amp; Net Worth (locked until maturity).
+                </div>
+              </>
+            )}
             <div className="modal-actions">
               <button type="button" className="btn-ghost" onClick={onClose}>
                 Cancel

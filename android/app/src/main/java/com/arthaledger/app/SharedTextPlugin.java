@@ -1,6 +1,8 @@
 package com.arthaledger.app;
 
+import android.content.Context;
 import android.content.Intent;
+import android.view.inputmethod.InputMethodManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -48,5 +50,24 @@ public class SharedTextPlugin extends Plugin {
         ret.put("text", pendingSharedText != null ? pendingSharedText : "");
         pendingSharedText = "";
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void focusKeyboard(PluginCall call) {
+        if (getActivity() == null || getBridge() == null || getBridge().getWebView() == null) {
+            call.resolve();
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                getBridge().getWebView().requestFocus();
+                InputMethodManager imm = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(getBridge().getWebView(), InputMethodManager.SHOW_IMPLICIT);
+                }
+            } catch (Exception ignored) {
+            }
+            call.resolve();
+        });
     }
 }

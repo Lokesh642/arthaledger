@@ -570,7 +570,9 @@ export const ExpensesTab: React.FC<Props> = ({
                     <input
                       required
                       type="number"
-                      min="1"
+                      step="0.01"
+                      inputMode="decimal"
+                      min="0.01"
                       value={form.amount}
                       onChange={(e) => setForm({ ...form, amount: e.target.value })}
                     />
@@ -783,7 +785,9 @@ export const ExpensesTab: React.FC<Props> = ({
                   <input
                     required
                     type="number"
-                    min="1"
+                    step="0.01"
+                    inputMode="decimal"
+                    min="0.01"
                     value={editingExpense.amount}
                     onChange={(e) =>
                       setEditingExpense({ ...editingExpense, amount: Number(e.target.value) || 0 })

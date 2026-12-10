@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Printer, Sliders, Sparkles } from 'lucide-react';
+import { ArrowRight, CalendarCheck, Compass, Flag, Printer, Sliders, Sparkles, Target } from 'lucide-react';
 import { formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import type { ActiveTab, FinancialReport } from '../types/finance';
-import { StabilityGauge } from './Charts';
+import { CashflowAllocationBar, StabilityGauge } from './Charts';
 
 interface Props {
   report: FinancialReport;
@@ -10,8 +10,18 @@ interface Props {
 }
 
 export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
-  const { cashflow, liabilities, quickCommerce, savingsAndInvestments, stability, suggestions } =
+  const { cashflow, liabilities, quickCommerce, savingsAndInvestments, goals, stability, suggestions } =
     report;
+
+  const weakestPillar = useMemo(() => {
+    return [...stability.pillars].sort((a, b) => a.score / a.max - b.score / b.max)[0];
+  }, [stability.pillars]);
+
+  const goalFundingGap = Math.max(0, goals.totalTarget - goals.totalSaved);
+  const monthsToFundGoals =
+    goalFundingGap > 0 && cashflow.unallocatedMonthlySurplus > 500
+      ? Math.ceil(goalFundingGap / cashflow.unallocatedMonthlySurplus)
+      : null;
 
   // Interactive "What-If" Stability Simulator controls
   const [cutQcPct, setCutQcPct] = useState(35);
@@ -137,6 +147,128 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
               {formatINR(report.friends.netFriendBalance)}
             </strong>
           </div>
+        </div>
+
+        {/* Per-₹100 Cashflow Waterfall Bar */}
+        <div style={{ marginTop: 14 }}>
+          <CashflowAllocationBar
+            income={cashflow.monthlyIncome}
+            liabilities={liabilities.netMonthlyLiabilities}
+            sips={savingsAndInvestments.totalMonthlySip}
+            quickCommerce={quickCommerce.totalSpend}
+            otherExpenses={cashflow.otherExpensesSpend}
+            surplus={cashflow.unallocatedMonthlySurplus}
+          />
+        </div>
+      </section>
+
+      {/* Innovative Executive Diagnostics Strip (Point 9) */}
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Debt-Free Countdown</span>
+            <CalendarCheck size={17} className="icon-emerald" />
+          </div>
+          <div className="kpi-value tabular">
+            {liabilities.debtFreeDate
+              ? `${liabilities.debtFreeMonths} mo`
+              : 'Debt-Free ✓'}
+          </div>
+          <div className="kpi-sub">
+            {liabilities.debtFreeDate
+              ? `By ${formatMonthLabel(liabilities.debtFreeDate)} · Frees ${formatINR(
+                  liabilities.loansMonthly + liabilities.productEmisMonthly
+                )}/mo`
+              : 'Zero active loans or gadget EMIs'}
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Fastest Rank Boost</span>
+            <Target size={17} className="icon-amber" />
+          </div>
+          <div className="kpi-value tabular">
+            {weakestPillar ? `${weakestPillar.score}/${weakestPillar.max}` : `${stability.score}/100`}
+          </div>
+          <div className="kpi-sub">
+            {weakestPillar
+              ? `Focus: ${weakestPillar.label} (${weakestPillar.metric}) — +${
+                  weakestPillar.max - weakestPillar.score
+                } pts upside`
+              : 'All pillars maxed'}
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Liquid vs Locked Cash</span>
+            <Compass size={17} className="icon-sky" />
+          </div>
+          <div className="kpi-value tabular">
+            {formatINR(savingsAndInvestments.totalLiquidSavings)}
+          </div>
+          <div className="kpi-sub">
+            {savingsAndInvestments.totalLockedSavings > 0
+              ? `${formatINR(savingsAndInvestments.totalLockedSavings)} locked (PF / 10% hold)`
+              : `${cashflow.emergencyRunwayMonths.toFixed(1)} mo emergency runway`}
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Goals &amp; Endowment Wealth</span>
+            <Flag size={17} className="icon-indigo" />
+          </div>
+          <div className="kpi-value tabular">
+            {goals.totalTarget > 0
+              ? `${goals.overallPct.toFixed(0)}% funded`
+              : formatINR(savingsAndInvestments.endowmentProjectedPayout)}
+          </div>
+          <div className="kpi-sub">
+            {goals.totalTarget > 0
+              ? `Gap ${formatINR(goalFundingGap)}${
+                  monthsToFundGoals ? ` (~${monthsToFundGoals} mo)` : ''
+                }${
+                  savingsAndInvestments.endowmentProjectedPayout > 0
+                    ? ` · Endowment ${formatINR(savingsAndInvestments.endowmentProjectedPayout)}`
+                    : ''
+                }`
+              : 'Add Life Goals or Endowment maturity plans'}
+          </div>
+        </div>
+      </div>
+
+      {/* 5-Pillar Stability Scorecard */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>5-Pillar Financial Health Breakdown</h2>
+            <p className="muted-sm">
+              Pinpoints which exact ratio is helping or holding back your {stability.score}/100 rank
+            </p>
+          </div>
+        </div>
+        <div className="category-bars">
+          {stability.pillars.map((p) => {
+            const pct = (p.score / p.max) * 100;
+            const color = pct >= 75 ? '#10b981' : pct >= 45 ? '#f59e0b' : '#e11d48';
+            return (
+              <div key={p.key} className="pillar-row">
+                <div className="pillar-labels">
+                  <span>
+                    {p.label} <span className="muted-xs">({p.metric})</span>
+                  </span>
+                  <strong className="tabular">
+                    {p.score} / {p.max}
+                  </strong>
+                </div>
+                <div className="progress-track sm">
+                  <div className="progress-fill" style={{ width: `${pct}%`, backgroundColor: color }} />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 

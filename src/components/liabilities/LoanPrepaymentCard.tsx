@@ -153,7 +153,8 @@ export const LoanPrepaymentCard: React.FC<Props> = ({ loans }) => {
               <input
                 type="number"
                 min="0"
-                step="100"
+                step="0.01"
+                inputMode="decimal"
                 style={{ marginTop: 8 }}
                 value={extraMonthly}
                 onChange={(e) => setExtraMonthly(Number(e.target.value) || 0)}
@@ -189,7 +190,8 @@ export const LoanPrepaymentCard: React.FC<Props> = ({ loans }) => {
 
           <div className="muted-xs tabular">
             Outstanding: {formatINR(plan.principal)} · EMI: {formatINR(plan.monthlyEmi)} · Rate:{' '}
-            {plan.annualRate}% p.a. · Regular tenure left: {plan.baseMonths} mo
+            {plan.annualRate}% p.a. · Payoff tenure left: {plan.baseMonths} mo
+            {selectedLoan.maturityDate ? ` (Maturity ${selectedLoan.maturityDate})` : ''}
           </div>
         </div>
 

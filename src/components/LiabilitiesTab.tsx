@@ -6,9 +6,11 @@ import {
   Home,
   Landmark,
   Link2,
+  Mail,
   Package,
   Pencil,
   Plus,
+  RefreshCw,
   Shield,
   Sparkles,
   Trash2,
@@ -19,6 +21,7 @@ import {
   formatINR,
   toMonthlyPremium,
 } from '../../shared/financeEngine';
+import { scanGmailCreditCardStatements } from '../services/gmailReceiptSync';
 import type {
   CollectionName,
   CreditCardBillItem,
@@ -47,15 +50,105 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
   const [subTab, setSubTab] = useState<LiabilitySubTab>('all');
   const [modal, setModal] = useState<LiabilityModalState>(null);
 
+  const [ccScanBusy, setCcScanBusy] = useState(false);
+  const [ccScanError, setCcScanError] = useState<string | null>(null);
+  const [ccDrafts, setCcDrafts] = useState<
+    Array<{
+      selected: boolean;
+      sourceMessageId: string;
+      savedCardId: string;
+      cardName: string;
+      cardLast4: string;
+      statementAmount: string;
+      friendCoveredAmount: string;
+      friendName: string;
+      minimumDue: string;
+      billingMonth: string;
+      dueDate: string;
+      subject: string;
+    }>
+  >([]);
+  const [ccImportOpen, setCcImportOpen] = useState(false);
+
   const { liabilities } = report;
   const dedup = liabilities.deduplication;
   const utilization = liabilities.creditUtilization;
 
+  const savedCards = (ledger.savedCreditCards || []).filter((x) => !x.deletedAt);
   const activeBills = ledger.creditCardBills.filter((x) => !x.deletedAt);
   const activeEmis = ledger.productEmis.filter((x) => !x.deletedAt);
   const activeLoans = ledger.loans.filter((x) => !x.deletedAt);
   const activeRents = ledger.rents.filter((x) => !x.deletedAt);
   const activePremiums = ledger.premiums.filter((x) => !x.deletedAt);
+
+  const handleScanCcGmail = async () => {
+    try {
+      setCcScanBusy(true);
+      setCcScanError(null);
+      const found = await scanGmailCreditCardStatements(ledger);
+      if (found.length === 0) {
+        setCcScanError('No new Credit Card statement emails found in Gmail.');
+        return;
+      }
+      const mapped = found.map((c) => {
+        const matchedCard =
+          savedCards.find((sc) => c.cardLast4 && sc.last4 === c.cardLast4) ||
+          savedCards.find(
+            (sc) =>
+              sc.cardName &&
+              c.cardHint.toLowerCase().includes(sc.cardName.toLowerCase().split(' ')[0])
+          );
+        return {
+          selected: true,
+          sourceMessageId: c.sourceMessageId,
+          savedCardId: matchedCard?.id || '',
+          cardName: matchedCard?.cardName || c.cardHint,
+          cardLast4: matchedCard?.last4 || c.cardLast4 || '',
+          statementAmount: String(c.statementAmount),
+          friendCoveredAmount: matchedCard?.isActive === false ? String(c.statementAmount) : '0',
+          friendName: '',
+          minimumDue: String(c.minimumDue),
+          billingMonth: c.billingMonth,
+          dueDate: c.dueDate,
+          subject: c.subject,
+        };
+      });
+      setCcDrafts(mapped);
+      setCcImportOpen(true);
+    } catch (err) {
+      setCcScanError(err instanceof Error ? err.message : 'Failed to scan Gmail card bills');
+    } finally {
+      setCcScanBusy(false);
+    }
+  };
+
+  const handleConfirmCcDrafts = async (e: React.FormEvent) => {
+    e.preventDefault();
+    for (const d of ccDrafts) {
+      if (!d.selected) continue;
+      const stmt = Number(d.statementAmount) || 0;
+      const friendAmt = Math.min(stmt, Math.max(0, Number(d.friendCoveredAmount) || 0));
+      const matchedCard = savedCards.find((c) => c.id === d.savedCardId);
+      await onAdd<Omit<CreditCardBillItem, 'id'>>('creditCardBills', {
+        cardName: d.cardName.trim() || 'Credit Card',
+        savedCardId: d.savedCardId || undefined,
+        cardLast4: d.cardLast4 || undefined,
+        statementAmount: stmt,
+        friendCoveredAmount: friendAmt > 0 ? friendAmt : undefined,
+        friendName: friendAmt > 0 ? d.friendName.trim() || 'Friend' : undefined,
+        minimumDue: Number(d.minimumDue) || 0,
+        creditLimit: matchedCard?.creditLimit,
+        billingMonth: d.billingMonth,
+        dueDate: d.dueDate,
+        isPaid: false,
+        autoDeduplicateLinkedEmis: true,
+        apr: 40,
+        sourceMessageId: d.sourceMessageId,
+      });
+    }
+    setCcImportOpen(false);
+    setCcDrafts([]);
+  };
 
   const handleLinkOverlap = async (emiId: string, billId: string, cardName: string) => {
     await onUpdate<ProductEmiItem>('productEmis', emiId, {
@@ -177,23 +270,103 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         </div>
       </div>
 
-      {/* 1. Credit Card Statements */}
+      {/* 1. Saved Credit Cards + Credit Card Statements */}
       {showSection('creditCards') && (
-        <section className="card">
-          <div className="card-header">
-            <div className="title-with-icon">
-              <CreditCard size={18} className="icon-rose" />
-              <div>
-                <h3>Credit Card Statements</h3>
-                <p className="muted-sm">
-                  Statement totals with automatic deduction of linked EMIs &amp; CIBIL utilization
-                </p>
+        <>
+          <section className="card">
+            <div className="card-header">
+              <div className="title-with-icon">
+                <CreditCard size={18} className="icon-indigo" />
+                <div>
+                  <h3>My Credit Cards Directory ({savedCards.length})</h3>
+                  <p className="muted-sm">
+                    Save your cards (e.g. Amazon ICICI, unused card) so Gmail bills &amp; friend EMIs
+                    map cleanly to the right card
+                  </p>
+                </div>
+              </div>
+              <button className="btn-outline-sm" onClick={() => setModal({ kind: 'savedCard' })}>
+                <Plus size={14} /> Add Card
+              </button>
+            </div>
+            {savedCards.length === 0 ? (
+              <p className="empty-state">
+                No cards saved yet — add your 3 cards with last 4 digits to enable smart bill
+                selection.
+              </p>
+            ) : (
+              <div className="compact-list">
+                {savedCards.map((card) => (
+                  <div key={card.id} className="compact-item">
+                    <div>
+                      <strong>
+                        {card.cardName} (••{card.last4})
+                      </strong>
+                      <div className="muted-xs">
+                        {card.bankName ? `${card.bankName} · ` : ''}
+                        {card.creditLimit ? `Limit ${formatINR(card.creditLimit)} · ` : ''}
+                        <span className={card.isActive === false ? 'text-amber' : 'text-emerald'}>
+                          {card.isActive === false ? 'Unused / Friend Usage' : 'Active'}
+                        </span>
+                        {card.notes ? ` · ${card.notes}` : ''}
+                      </div>
+                    </div>
+                    <div className="compact-right">
+                      <button
+                        className="icon-btn"
+                        title="Edit card"
+                        onClick={() => setModal({ kind: 'savedCard', editItem: card })}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        className="icon-btn-danger"
+                        onClick={() => onDelete('savedCreditCards', card.id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <div className="title-with-icon">
+                <CreditCard size={18} className="icon-rose" />
+                <div>
+                  <h3>Credit Card Statements</h3>
+                  <p className="muted-sm">
+                    Your share: {formatINR(liabilities.ccBillsYourTotal)}
+                    {liabilities.ccFriendCoveredTotal > 0
+                      ? ` (${formatINR(liabilities.ccFriendCoveredTotal)} covered by friends excluded)`
+                      : ''}{' '}
+                    · Deduplicates linked Gadget EMIs
+                  </p>
+                </div>
+              </div>
+              <div className="add-btn-group">
+                <button
+                  className="btn-outline-sm"
+                  disabled={ccScanBusy}
+                  onClick={handleScanCcGmail}
+                >
+                  {ccScanBusy ? <RefreshCw size={13} className="spin" /> : <Mail size={13} />} Detect
+                  from Gmail
+                </button>
+                <button className="btn-primary-sm" onClick={() => setModal({ kind: 'creditCard' })}>
+                  <Plus size={14} /> Add Statement
+                </button>
               </div>
             </div>
-            <button className="btn-primary-sm" onClick={() => setModal({ kind: 'creditCard' })}>
-              <Plus size={14} /> Add Statement
-            </button>
-          </div>
+
+            {ccScanError && (
+              <div className="inline-alert warning" style={{ marginBottom: 10 }}>
+                <span>{ccScanError}</span>
+              </div>
+            )}
 
           {activeBills.length === 0 ? (
             <p className="empty-state">No credit card statements added yet.</p>
@@ -216,7 +389,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                   {activeBills.map((bill) => {
                     const bd = dedup.billBreakdowns.find((b) => b.billId === bill.id);
                     const dedupAmt = bd?.deduplicatedEmiAmount || 0;
-                    const nonEmi = bd?.nonEmiCardSpend ?? bill.statementAmount;
+                    const friendAmt = bd?.friendCoveredAmount || bill.friendCoveredAmount || 0;
+                    const yourBill = bd?.yourBillAmount ?? Math.max(0, bill.statementAmount - friendAmt);
+                    const nonEmi = bd?.nonEmiCardSpend ?? yourBill;
                     const utilPct =
                       bill.creditLimit && bill.creditLimit > 0
                         ? (bill.statementAmount / bill.creditLimit) * 100
@@ -224,15 +399,25 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     return (
                       <tr key={bill.id}>
                         <td data-label="Card">
-                          <strong>{bill.cardName}</strong>
+                          <strong>
+                            {bill.cardName}
+                            {bill.cardLast4 ? ` (••${bill.cardLast4})` : ''}
+                          </strong>
                           <div className="muted-xs">
                             {bill.billingMonth} · APR {bill.apr}%
                             {utilPct !== null ? ` · Util ${utilPct.toFixed(0)}%` : ''}
                           </div>
                         </td>
                         <td data-label="Statement" className="tabular">
-                          <strong>{formatINR(bill.statementAmount)}</strong>
-                          <div className="muted-xs">Min {formatINR(bill.minimumDue)}</div>
+                          <strong>{formatINR(yourBill)}</strong>
+                          {friendAmt > 0 ? (
+                            <div className="muted-xs">
+                              Bill {formatINR(bill.statementAmount)} − Friend {formatINR(friendAmt)}
+                              {bill.friendName ? ` (${bill.friendName})` : ''}
+                            </div>
+                          ) : (
+                            <div className="muted-xs">Min {formatINR(bill.minimumDue)}</div>
+                          )}
                         </td>
                         <td data-label="Linked EMI" className="tabular">
                           {dedupAmt > 0 ? (
@@ -303,7 +488,8 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
               </table>
             </div>
           )}
-        </section>
+          </section>
+        </>
       )}
 
       {/* 2. Gadget & Purchase EMIs */}
@@ -481,16 +667,27 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                         loan.tenureMonths,
                         loan.remainingMonths,
                         new Date(),
-                        loan.dueDay
+                        loan.dueDay,
+                        loan.maturityDate
                       );
                       const livePrincipal = computeLoanPrincipalRemaining(loan);
+                      const hasPaise = Math.abs(livePrincipal - Math.round(livePrincipal)) > 0.005;
+                      const formattedPrincipal = hasPaise
+                        ? `₹${livePrincipal.toLocaleString('en-IN', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}`
+                        : formatINR(livePrincipal);
                       const totalTenure = loan.tenureMonths || remMo;
                       const paidMo = Math.max(0, totalTenure - remMo);
                       return (
                         <tr key={loan.id}>
                           <td data-label="Loan">
                             <strong>{loan.name}</strong>
-                            <div className="muted-xs">Due {loan.dueDay}th every month</div>
+                            <div className="muted-xs">
+                              Due {loan.dueDay}th every month
+                              {loan.maturityDate ? ` · Matures ${loan.maturityDate}` : ''}
+                            </div>
                           </td>
                           <td data-label="Type">
                             <span className="pill-neutral">{loan.loanType}</span>
@@ -499,9 +696,12 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             <strong>{formatINR(loan.monthlyEmi)}</strong>
                           </td>
                           <td data-label="Principal Left" className="tabular">
-                            <strong>{formatINR(livePrincipal)}</strong>
+                            <strong>{formattedPrincipal}</strong>
                             {loan.totalLoanAmount ? (
-                              <div className="muted-xs">of {formatINR(loan.totalLoanAmount)}</div>
+                              <div className="muted-xs">
+                                of {formatINR(loan.totalLoanAmount)}
+                                {loan.useManualPrincipal ? ' (Manual)' : ''}
+                              </div>
                             ) : null}
                           </td>
                           <td data-label="Interest Rate" className="tabular">
@@ -642,6 +842,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                           <div className="muted-xs">
                             {p.category} · {formatINR(p.amount)} ({p.frequency}) · Next{' '}
                             {p.nextDueDate}
+                            {p.category === 'Endowment/ULIP' && p.payoutDate
+                              ? ` · Payout ${formatINR(p.expectedPayoutAmount || 0)} on ${p.payoutDate} (in Wealth)`
+                              : ''}
                           </div>
                         </div>
                         <div className="compact-right">
@@ -667,6 +870,126 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
               )}
             </section>
           )}
+        </div>
+      )}
+
+      {ccImportOpen && (
+        <div className="modal-backdrop" onClick={() => setCcImportOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <form onSubmit={handleConfirmCcDrafts} className="modal-form">
+              <h3>Review Gmail Credit Card Statements ({ccDrafts.length})</h3>
+              <p className="muted-sm">
+                Choose your card &amp; enter any amount covered by a friend (e.g., friend Desktop
+                EMI). If friend covers 100%, ₹0 counts under your name.
+              </p>
+              <div className="compact-list" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                {ccDrafts.map((d, idx) => {
+                  const stmt = Number(d.statementAmount) || 0;
+                  const fr = Math.min(stmt, Math.max(0, Number(d.friendCoveredAmount) || 0));
+                  const yours = Math.max(0, stmt - fr);
+                  return (
+                    <div key={d.sourceMessageId} className="card" style={{ padding: 12 }}>
+                      <label className="checkbox-row" style={{ marginBottom: 8 }}>
+                        <input
+                          type="checkbox"
+                          checked={d.selected}
+                          onChange={(e) => {
+                            const next = [...ccDrafts];
+                            next[idx] = { ...d, selected: e.target.checked };
+                            setCcDrafts(next);
+                          }}
+                        />
+                        <strong>{d.subject || d.cardName}</strong>
+                      </label>
+                      {savedCards.length > 0 && (
+                        <label>
+                          Assign to Saved Card
+                          <select
+                            value={d.savedCardId}
+                            onChange={(e) => {
+                              const picked = savedCards.find((c) => c.id === e.target.value);
+                              const next = [...ccDrafts];
+                              next[idx] = {
+                                ...d,
+                                savedCardId: e.target.value,
+                                cardName: picked ? picked.cardName : d.cardName,
+                                cardLast4: picked ? picked.last4 : d.cardLast4,
+                                friendCoveredAmount:
+                                  picked?.isActive === false ? d.statementAmount : d.friendCoveredAmount,
+                              };
+                              setCcDrafts(next);
+                            }}
+                          >
+                            <option value="">-- Use detected: {d.cardName} --</option>
+                            {savedCards.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.cardName} (••{c.last4}) {c.isActive === false ? '· Unused' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <div className="form-row-3" style={{ marginTop: 6 }}>
+                        <label>
+                          Bill Amount (₹)
+                          <input
+                            type="number"
+                            step="0.01"
+                            inputMode="decimal"
+                            min="0"
+                            value={d.statementAmount}
+                            onChange={(e) => {
+                              const next = [...ccDrafts];
+                              next[idx] = { ...d, statementAmount: e.target.value };
+                              setCcDrafts(next);
+                            }}
+                          />
+                        </label>
+                        <label>
+                          Friend Pays (₹)
+                          <input
+                            type="number"
+                            step="0.01"
+                            inputMode="decimal"
+                            min="0"
+                            value={d.friendCoveredAmount}
+                            onChange={(e) => {
+                              const next = [...ccDrafts];
+                              next[idx] = { ...d, friendCoveredAmount: e.target.value };
+                              setCcDrafts(next);
+                            }}
+                          />
+                        </label>
+                        <label>
+                          Friend Name
+                          <input
+                            placeholder="Opt."
+                            value={d.friendName}
+                            onChange={(e) => {
+                              const next = [...ccDrafts];
+                              next[idx] = { ...d, friendName: e.target.value };
+                              setCcDrafts(next);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <div className="pill-good tabular" style={{ marginTop: 6 }}>
+                        Your liability: {formatINR(yours)} {yours === 0 ? '(Friend covers 100%)' : ''} · Due {d.dueDate}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-ghost" onClick={() => setCcImportOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary">
+                  Import Selected Statements
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

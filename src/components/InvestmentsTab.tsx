@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
-import { Pencil, PiggyBank, Plus, Trash2, TrendingUp } from 'lucide-react';
+import { Flag, Pencil, PiggyBank, Plus, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
 import { formatINR } from '../../shared/financeEngine';
 import type {
+  AnimeThemeId,
   CollectionName,
+  FinancialGoalItem,
   FinancialReport,
+  GoalSubTask,
   InvestmentItem,
   Ledger,
   SavingsAccountItem,
   UserProfile,
 } from '../types/finance';
+import { ANIME_THEMES, GoalJourneyTrack } from './AnimeSystem';
 import { DonutBreakdown } from './Charts';
 
 interface Props {
@@ -30,6 +34,7 @@ const ALLOC_COLORS: Record<string, string> = {
   'FD / RD': '#0ea5e9',
   'PPF / EPF / NPS': '#14b8a6',
   'Gold / SGB': '#f59e0b',
+  'Endowment / Insurance': '#ec4899',
   Other: '#64748b',
 };
 
@@ -41,11 +46,16 @@ export const InvestmentsTab: React.FC<Props> = ({
   onUpdate,
   onDelete,
 }) => {
-  const { savingsAndInvestments, cashflow } = report;
+  const { savingsAndInvestments, cashflow, goals: goalsSummary } = report;
+  const activeTheme: AnimeThemeId = ANIME_THEMES.some((t) => t.id === ledger.profile.animeTheme)
+    ? (ledger.profile.animeTheme as AnimeThemeId)
+    : 'naruto';
+
   const [modal, setModal] = useState<
     | null
     | { kind: 'savings'; editItem?: SavingsAccountItem }
     | { kind: 'investment'; editItem?: InvestmentItem }
+    | { kind: 'goal'; editItem?: FinancialGoalItem }
   >(null);
 
   const [salaryDraft, setSalaryDraft] = useState(
@@ -63,6 +73,11 @@ export const InvestmentsTab: React.FC<Props> = ({
     balance: '',
     monthlyContribution: '',
     interestRate: '6.5',
+    interestCreditFreq: 'monthly' as NonNullable<SavingsAccountItem['interestCreditFreq']>,
+    instantWithdrawPct: '90',
+    pfMaxWithdrawPct: '75',
+    pfWithdrawFrequency: 'once_yearly' as NonNullable<SavingsAccountItem['pfWithdrawFrequency']>,
+    pfLastWithdrawalDate: '',
   });
 
   const [invForm, setInvForm] = useState({
@@ -74,8 +89,19 @@ export const InvestmentsTab: React.FC<Props> = ({
     expectedAnnualReturn: '12',
   });
 
+  const [goalForm, setGoalForm] = useState({
+    title: '',
+    category: 'Wedding & Gold' as FinancialGoalItem['category'],
+    targetAmount: '',
+    savedAmount: '',
+    targetDate: '',
+    notes: '',
+    subTasks: [] as GoalSubTask[],
+  });
+
   const activeSavings = ledger.savingsAccounts.filter((x) => !x.deletedAt);
   const activeInvestments = ledger.investments.filter((x) => !x.deletedAt);
+  const activeGoals = (ledger.goals || []).filter((x) => !x.deletedAt);
 
   const openSavingsModal = (editItem?: SavingsAccountItem) => {
     setSavForm({
@@ -84,6 +110,15 @@ export const InvestmentsTab: React.FC<Props> = ({
       balance: editItem ? String(editItem.balance) : '',
       monthlyContribution: editItem ? String(editItem.monthlyContribution) : '',
       interestRate: editItem ? String(editItem.interestRate) : '6.5',
+      interestCreditFreq:
+        editItem?.interestCreditFreq ||
+        (editItem?.bucketType === 'High-Yield App' ? 'daily' : 'monthly'),
+      instantWithdrawPct:
+        editItem?.instantWithdrawPct !== undefined ? String(editItem.instantWithdrawPct) : '90',
+      pfMaxWithdrawPct:
+        editItem?.pfMaxWithdrawPct !== undefined ? String(editItem.pfMaxWithdrawPct) : '75',
+      pfWithdrawFrequency: editItem?.pfWithdrawFrequency || 'once_yearly',
+      pfLastWithdrawalDate: editItem?.pfLastWithdrawalDate || '',
     });
     setModal({ kind: 'savings', editItem });
   };
@@ -98,6 +133,19 @@ export const InvestmentsTab: React.FC<Props> = ({
       expectedAnnualReturn: editItem ? String(editItem.expectedAnnualReturn) : '12',
     });
     setModal({ kind: 'investment', editItem });
+  };
+
+  const openGoalModal = (editItem?: FinancialGoalItem) => {
+    setGoalForm({
+      title: editItem?.title || '',
+      category: editItem?.category || 'Custom',
+      targetAmount: editItem ? String(editItem.targetAmount) : '',
+      savedAmount: editItem ? String(editItem.savedAmount) : '0',
+      targetDate: editItem?.targetDate || '',
+      notes: editItem?.notes || '',
+      subTasks: editItem?.subTasks ? editItem.subTasks.map((t) => ({ ...t })) : [],
+    });
+    setModal({ kind: 'goal', editItem });
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -115,12 +163,19 @@ export const InvestmentsTab: React.FC<Props> = ({
 
   const handleSaveSavings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isPf = savForm.bucketType === 'PF Account';
+    const isHighYield = savForm.bucketType === 'High-Yield App';
     const payload: Omit<SavingsAccountItem, 'id'> = {
       accountName: savForm.accountName.trim(),
       bucketType: savForm.bucketType,
       balance: Number(savForm.balance) || 0,
       monthlyContribution: Number(savForm.monthlyContribution) || 0,
       interestRate: Number(savForm.interestRate) || 0,
+      interestCreditFreq: savForm.interestCreditFreq,
+      instantWithdrawPct: isHighYield ? Number(savForm.instantWithdrawPct) || 90 : undefined,
+      pfMaxWithdrawPct: isPf ? Number(savForm.pfMaxWithdrawPct) || 75 : undefined,
+      pfWithdrawFrequency: isPf ? savForm.pfWithdrawFrequency : undefined,
+      pfLastWithdrawalDate: isPf && savForm.pfLastWithdrawalDate ? savForm.pfLastWithdrawalDate : undefined,
     };
     if (modal?.kind === 'savings' && modal.editItem) {
       await onUpdate('savingsAccounts', modal.editItem.id, payload);
@@ -146,6 +201,45 @@ export const InvestmentsTab: React.FC<Props> = ({
       await onAdd('investments', payload);
     }
     setModal(null);
+  };
+
+  const handleSaveGoal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetAmt = Number(goalForm.targetAmount) || 0;
+    const savedAmt = Number(goalForm.savedAmount) || 0;
+    const cleanTasks = goalForm.subTasks.filter((t) => t.title.trim());
+    const done = targetAmt > 0 && savedAmt >= targetAmt && cleanTasks.every((t) => t.completed);
+    const payload: Omit<FinancialGoalItem, 'id'> = {
+      title: goalForm.title.trim(),
+      category: goalForm.category,
+      targetAmount: targetAmt,
+      savedAmount: savedAmt,
+      targetDate: goalForm.targetDate.trim() || undefined,
+      notes: goalForm.notes.trim() || undefined,
+      status: done ? 'completed' : 'active',
+      subTasks: cleanTasks.map((t) => ({
+        ...t,
+        title: t.title.trim(),
+      })),
+    };
+    if (modal?.kind === 'goal' && modal.editItem) {
+      await onUpdate('goals', modal.editItem.id, payload);
+    } else {
+      await onAdd('goals', payload);
+    }
+    setModal(null);
+  };
+
+  const toggleSubTask = async (goal: FinancialGoalItem, subTaskId: string) => {
+    const updatedTasks = (goal.subTasks || []).map((t) =>
+      t.id === subTaskId ? { ...t, completed: !t.completed } : t
+    );
+    const allDone =
+      goal.savedAmount >= goal.targetAmount && updatedTasks.every((t) => t.completed);
+    await onUpdate<FinancialGoalItem>('goals', goal.id, {
+      subTasks: updatedTasks,
+      status: allDone ? 'completed' : 'active',
+    });
   };
 
   const allocSlices = Object.entries(savingsAndInvestments.assetAllocation).map(
@@ -175,6 +269,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                 Monthly Take-Home Salary (₹)
                 <input
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={salaryDraft}
                   onChange={(e) => setSalaryDraft(e.target.value)}
@@ -184,6 +280,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                 Other Monthly Income (₹)
                 <input
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={otherIncDraft}
                   onChange={(e) => setOtherIncDraft(e.target.value)}
@@ -195,6 +293,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                 Monthly Savings Goal (₹)
                 <input
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   min="0"
                   value={goalDraft}
                   onChange={(e) => setGoalDraft(e.target.value)}
@@ -271,11 +371,14 @@ export const InvestmentsTab: React.FC<Props> = ({
           <div className="title-with-icon">
             <PiggyBank size={18} className="icon-emerald" />
             <div>
-              <h3>Liquid Savings &amp; Emergency Accounts</h3>
+              <h3>Liquid Savings, PF &amp; High-Yield Apps</h3>
               <p className="muted-sm">
-                Total liquid cash:{' '}
-                <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong> · Monthly
-                contribution: {formatINR(savingsAndInvestments.monthlySavingsContribution)}/mo
+                Emergency Liquid:{' '}
+                <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong>
+                {savingsAndInvestments.totalLockedSavings > 0
+                  ? ` · Locked/Held: ${formatINR(savingsAndInvestments.totalLockedSavings)}`
+                  : ''}{' '}
+                · Monthly add: {formatINR(savingsAndInvestments.monthlySavingsContribution)}/mo
               </p>
             </div>
           </div>
@@ -292,52 +395,224 @@ export const InvestmentsTab: React.FC<Props> = ({
               <thead>
                 <tr>
                   <th>Account / Bucket</th>
-                  <th>Type</th>
-                  <th>Current Balance</th>
+                  <th>Type &amp; Liquidity Rule</th>
+                  <th>Balance / Liquid</th>
                   <th>Monthly Addition</th>
-                  <th>Interest</th>
+                  <th>Interest &amp; Credit</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {activeSavings.map((acc) => (
-                  <tr key={acc.id}>
-                    <td data-label="Account">
-                      <strong>{acc.accountName}</strong>
-                    </td>
-                    <td data-label="Type">
-                      <span className="pill-neutral">{acc.bucketType}</span>
-                    </td>
-                    <td data-label="Balance" className="tabular">
-                      <strong>{formatINR(acc.balance)}</strong>
-                    </td>
-                    <td data-label="Monthly" className="tabular">
-                      {formatINR(acc.monthlyContribution)}/mo
-                    </td>
-                    <td data-label="Interest" className="tabular">
-                      {acc.interestRate}% p.a.
-                    </td>
-                    <td data-label="Actions">
-                      <div className="row-actions">
-                        <button
-                          className="icon-btn"
-                          title="Edit account"
-                          onClick={() => openSavingsModal(acc)}
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          className="icon-btn-danger"
-                          onClick={() => onDelete('savingsAccounts', acc.id)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {activeSavings.map((acc) => {
+                  const bd = savingsAndInvestments.accountBreakdowns.find((x) => x.id === acc.id);
+                  const liquidNow = bd ? bd.liquidAvailable : acc.balance;
+                  const lockedNow = bd ? bd.lockedAmount : 0;
+                  const freq = bd?.interestCreditFreq || acc.interestCreditFreq || 'monthly';
+                  return (
+                    <tr key={acc.id}>
+                      <td data-label="Account">
+                        <strong>{acc.accountName}</strong>
+                      </td>
+                      <td data-label="Type">
+                        <span className="pill-neutral">{acc.bucketType}</span>
+                        {bd && lockedNow > 0 && (
+                          <div className="muted-xs" style={{ marginTop: 3 }}>
+                            {bd.ruleLabel}
+                          </div>
+                        )}
+                      </td>
+                      <td data-label="Balance" className="tabular">
+                        <strong>{formatINR(acc.balance)}</strong>
+                        {lockedNow > 0 && (
+                          <div className="muted-xs">
+                            Liquid {formatINR(liquidNow)} · Held {formatINR(lockedNow)}
+                          </div>
+                        )}
+                      </td>
+                      <td data-label="Monthly" className="tabular">
+                        {formatINR(acc.monthlyContribution)}/mo
+                      </td>
+                      <td data-label="Interest" className="tabular">
+                        <strong>{acc.interestRate}% p.a.</strong>
+                        <div className="muted-xs">
+                          ~₹{bd?.periodicInterest ?? 0} / {freq}
+                        </div>
+                      </td>
+                      <td data-label="Actions">
+                        <div className="row-actions">
+                          <button
+                            className="icon-btn"
+                            title="Edit account"
+                            onClick={() => openSavingsModal(acc)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            className="icon-btn-danger"
+                            onClick={() => onDelete('savingsAccounts', acc.id)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      {/* Endowment Insurance Maturity Wealth (Point 2) */}
+      {savingsAndInvestments.endowmentPolicies.length > 0 && (
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <ShieldCheck size={18} className="icon-emerald" />
+              <div>
+                <h3>Endowment Insurance Wealth &amp; Payouts</h3>
+                <p className="muted-sm">
+                  Accrued {formatINR(savingsAndInvestments.endowmentAccruedValue)} included in
+                  Portfolio/Net Worth · Expected Payouts{' '}
+                  {formatINR(savingsAndInvestments.endowmentProjectedPayout)}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="compact-list">
+            {savingsAndInvestments.endowmentPolicies.map((ep) => (
+              <div key={ep.id} className="compact-item">
+                <div>
+                  <strong>{ep.policyName}</strong>
+                  <div className="muted-xs">
+                    {ep.startDate ? `Start ${ep.startDate} · ` : ''}
+                    {ep.payoutDate ? `Payout ${ep.payoutDate} (${ep.yearsRemaining} yrs)` : ''}
+                    {ep.contributionsPaid > 0 ? ` · Paid ${formatINR(ep.contributionsPaid)}` : ''}
+                  </div>
+                </div>
+                <div className="compact-right tabular">
+                  <div>
+                    <div className="muted-xs">Accrued / Payout</div>
+                    <strong>
+                      {formatINR(ep.accruedValue)} → {formatINR(ep.expectedPayoutAmount)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Goals & Life Quests Tracker (Point 6) */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <Flag size={18} className="icon-amber" />
+            <div>
+              <h3>Goals &amp; Life Quests ({activeGoals.length})</h3>
+              <p className="muted-sm">
+                Saved {formatINR(goalsSummary.totalSaved)} of {formatINR(goalsSummary.totalTarget)} ·{' '}
+                {goalsSummary.subTasksDone}/{goalsSummary.subTasksTotal} sub-tasks done
+              </p>
+            </div>
+          </div>
+          <button className="btn-primary-sm" onClick={() => openGoalModal()}>
+            <Plus size={14} /> Add Goal
+          </button>
+        </div>
+
+        {activeGoals.length === 0 ? (
+          <p className="empty-state">
+            Add goals like Marriage (with Gold + Ceremony sub-tasks), Mobile Battery Replacement,
+            Business Fund, or Dental Treatment — with animated anime quest progress!
+          </p>
+        ) : (
+          <div className="two-col-grid">
+            {activeGoals.map((goal) => {
+              const pct =
+                goal.targetAmount > 0
+                  ? Math.min(100, (goal.savedAmount / goal.targetAmount) * 100)
+                  : goal.subTasks?.length
+                  ? (goal.subTasks.filter((t) => t.completed).length / goal.subTasks.length) * 100
+                  : 0;
+              const gap = Math.max(0, goal.targetAmount - goal.savedAmount);
+              const estMonths =
+                gap > 0 && cashflow.unallocatedMonthlySurplus > 500
+                  ? Math.ceil(gap / cashflow.unallocatedMonthlySurplus)
+                  : null;
+              return (
+                <div key={goal.id} className="goal-card">
+                  <div className="card-header" style={{ marginBottom: 0 }}>
+                    <div>
+                      <span className="pill-neutral">{goal.category}</span>
+                      <h3 style={{ marginTop: 6 }}>{goal.title}</h3>
+                      <div className="muted-xs">
+                        {goal.targetDate ? `Target ${goal.targetDate}` : 'Flexible / No Deadline'}
+                        {estMonths ? ` · ~${estMonths} mo at current surplus` : ''}
+                      </div>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        className="icon-btn"
+                        title="Edit goal"
+                        onClick={() => openGoalModal(goal)}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        className="icon-btn-danger"
+                        onClick={() => onDelete('goals', goal.id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pillar-labels tabular" style={{ fontSize: '0.86rem' }}>
+                    <span>Saved: {formatINR(goal.savedAmount)}</span>
+                    <strong>Target: {formatINR(goal.targetAmount)}</strong>
+                  </div>
+
+                  <GoalJourneyTrack theme={activeTheme} pct={pct} category={goal.category} />
+
+                  {goal.subTasks && goal.subTasks.length > 0 && (
+                    <div className="compact-list" style={{ gap: 6 }}>
+                      {goal.subTasks.map((st) => (
+                        <div key={st.id} className="goal-subtask-row">
+                          <label className="checkbox-row" style={{ margin: 0, flex: 1 }}>
+                            <input
+                              type="checkbox"
+                              checked={st.completed}
+                              onChange={() => toggleSubTask(goal, st.id)}
+                            />
+                            <span
+                              style={{
+                                textDecoration: st.completed ? 'line-through' : 'none',
+                                opacity: st.completed ? 0.65 : 1,
+                              }}
+                            >
+                              {st.title}
+                            </span>
+                          </label>
+                          <span className="muted-xs tabular">
+                            {st.targetQtyLabel
+                              ? `${st.savedQtyLabel || '0'} / ${st.targetQtyLabel}`
+                              : st.targetAmount
+                              ? `${formatINR(st.savedAmount || 0)} / ${formatINR(st.targetAmount)}`
+                              : st.completed
+                              ? 'Done'
+                              : 'Pending'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {goal.notes && <div className="muted-xs">{goal.notes}</div>}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -462,7 +737,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                       <option value="Emergency Fund">Emergency Fund</option>
                       <option value="Bank Savings">Bank Savings</option>
                       <option value="Goal Savings">Goal Savings</option>
-                      <option value="PF Account">PF Account</option>
+                      <option value="PF Account">PF Account (Restricted)</option>
+                      <option value="High-Yield App">High-Yield Interest App (90% Liquidity)</option>
                       <option value="Cash">Cash</option>
                     </select>
                   </label>
@@ -473,6 +749,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                     <input
                       required
                       type="number"
+                      step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={savForm.balance}
                       onChange={(e) => setSavForm({ ...savForm, balance: e.target.value })}
@@ -482,6 +760,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Monthly Addition (₹)
                     <input
                       type="number"
+                      step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={savForm.monthlyContribution}
                       onChange={(e) =>
@@ -494,12 +774,107 @@ export const InvestmentsTab: React.FC<Props> = ({
                     <input
                       type="number"
                       step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={savForm.interestRate}
                       onChange={(e) => setSavForm({ ...savForm, interestRate: e.target.value })}
                     />
                   </label>
                 </div>
+                <div className="form-row-2">
+                  <label>
+                    Interest Credit Frequency
+                    <select
+                      value={savForm.interestCreditFreq}
+                      onChange={(e) =>
+                        setSavForm({
+                          ...savForm,
+                          interestCreditFreq: e.target.value as NonNullable<
+                            SavingsAccountItem['interestCreditFreq']
+                          >,
+                        })
+                      }
+                    >
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                      <option value="quarterly">Quarterly</option>
+                      <option value="annual">Annual</option>
+                    </select>
+                  </label>
+                  {savForm.bucketType === 'High-Yield App' && (
+                    <label>
+                      Instant Withdrawal Limit (%)
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max="100"
+                        value={savForm.instantWithdrawPct}
+                        onChange={(e) =>
+                          setSavForm({ ...savForm, instantWithdrawPct: e.target.value })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+                {savForm.bucketType === 'High-Yield App' && (
+                  <div className="pill-good" style={{ alignSelf: 'flex-start' }}>
+                    {savForm.instantWithdrawPct || 90}% counts as liquid emergency cash; remaining{' '}
+                    {100 - (Number(savForm.instantWithdrawPct) || 90)}% is held under Net Worth
+                    until cleared.
+                  </div>
+                )}
+                {savForm.bucketType === 'PF Account' && (
+                  <>
+                    <div className="form-row-3">
+                      <label>
+                        Max Withdrawable (%)
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={savForm.pfMaxWithdrawPct}
+                          onChange={(e) =>
+                            setSavForm({ ...savForm, pfMaxWithdrawPct: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Withdrawal Limit
+                        <select
+                          value={savForm.pfWithdrawFrequency}
+                          onChange={(e) =>
+                            setSavForm({
+                              ...savForm,
+                              pfWithdrawFrequency: e.target.value as NonNullable<
+                                SavingsAccountItem['pfWithdrawFrequency']
+                              >,
+                            })
+                          }
+                        >
+                          <option value="once_yearly">Once per year</option>
+                          <option value="once_2_years">Once in 2 years</option>
+                          <option value="retirement_only">Locked until exit/retirement</option>
+                        </select>
+                      </label>
+                      <label>
+                        Last Withdrawal Date
+                        <input
+                          type="date"
+                          value={savForm.pfLastWithdrawalDate}
+                          onChange={(e) =>
+                            setSavForm({ ...savForm, pfLastWithdrawalDate: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div className="pill-neutral" style={{ alignSelf: 'flex-start' }}>
+                      PF restrictions apply: only eligible % outside cooldown counts as emergency
+                      cash; full PF balance stays in Net Worth.
+                    </div>
+                  </>
+                )}
                 <div className="modal-actions">
                   <button type="button" className="btn-ghost" onClick={() => setModal(null)}>
                     Cancel
@@ -550,6 +925,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                     <input
                       required
                       type="number"
+                      step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={invForm.investedAmount}
                       onChange={(e) => setInvForm({ ...invForm, investedAmount: e.target.value })}
@@ -560,6 +937,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                     <input
                       required
                       type="number"
+                      step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={invForm.currentValue}
                       onChange={(e) => setInvForm({ ...invForm, currentValue: e.target.value })}
@@ -571,6 +950,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Monthly SIP / Contribution (₹)
                     <input
                       type="number"
+                      step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={invForm.monthlySip}
                       onChange={(e) => setInvForm({ ...invForm, monthlySip: e.target.value })}
@@ -580,7 +961,8 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Expected Return (% p.a.)
                     <input
                       type="number"
-                      step="0.5"
+                      step="0.01"
+                      inputMode="decimal"
                       min="0"
                       value={invForm.expectedAnnualReturn}
                       onChange={(e) =>
@@ -595,6 +977,164 @@ export const InvestmentsTab: React.FC<Props> = ({
                   </button>
                   <button type="submit" className="btn-primary">
                     {modal.editItem ? 'Update Investment' : 'Save Investment'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {modal.kind === 'goal' && (
+              <form onSubmit={handleSaveGoal} className="modal-form">
+                <h3>{modal.editItem ? 'Edit Goal / Quest' : 'Add Goal / Life Quest'}</h3>
+                <div className="form-row-2">
+                  <label>
+                    Goal Title
+                    <input
+                      required
+                      placeholder="e.g., Marriage Ceremony / Mobile Battery / Chained Business"
+                      value={goalForm.title}
+                      onChange={(e) => setGoalForm({ ...goalForm, title: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Category
+                    <select
+                      value={goalForm.category}
+                      onChange={(e) =>
+                        setGoalForm({
+                          ...goalForm,
+                          category: e.target.value as FinancialGoalItem['category'],
+                        })
+                      }
+                    >
+                      <option value="Wedding & Gold">Wedding &amp; Gold</option>
+                      <option value="Health & Dental">Health &amp; Dental</option>
+                      <option value="Gadget / Repair">Gadget / Repair</option>
+                      <option value="Business / Venture">Business / Venture</option>
+                      <option value="Bike / Travel">Bike / Travel</option>
+                      <option value="Custom">Custom</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="form-row-3">
+                  <label>
+                    Target Amount (₹)
+                    <input
+                      required
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      min="0"
+                      placeholder="e.g., 350000"
+                      value={goalForm.targetAmount}
+                      onChange={(e) => setGoalForm({ ...goalForm, targetAmount: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Saved So Far (₹)
+                    <input
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      min="0"
+                      value={goalForm.savedAmount}
+                      onChange={(e) => setGoalForm({ ...goalForm, savedAmount: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Target Date (Opt.)
+                    <input
+                      type="date"
+                      value={goalForm.targetDate}
+                      onChange={(e) => setGoalForm({ ...goalForm, targetDate: e.target.value })}
+                    />
+                  </label>
+                </div>
+
+                <div>
+                  <div className="card-header" style={{ marginBottom: 6 }}>
+                    <span className="muted-sm">Sub-Tasks (Optional — e.g. Gold 6 poun, Ceremony)</span>
+                    <button
+                      type="button"
+                      className="btn-outline-sm"
+                      onClick={() =>
+                        setGoalForm({
+                          ...goalForm,
+                          subTasks: [
+                            ...goalForm.subTasks,
+                            {
+                              id: `st-${Date.now()}-${goalForm.subTasks.length}`,
+                              title: '',
+                              completed: false,
+                            },
+                          ],
+                        })
+                      }
+                    >
+                      <Plus size={12} /> Add Sub-Task
+                    </button>
+                  </div>
+                  {goalForm.subTasks.map((st, idx) => (
+                    <div key={st.id} className="form-row-3" style={{ marginBottom: 6 }}>
+                      <input
+                        placeholder="Task (e.g. Gold / Braces / Cash)"
+                        value={st.title}
+                        onChange={(e) => {
+                          const next = [...goalForm.subTasks];
+                          next[idx] = { ...st, title: e.target.value };
+                          setGoalForm({ ...goalForm, subTasks: next });
+                        }}
+                      />
+                      <input
+                        placeholder="Saved (e.g. 2 poun / ₹50k)"
+                        value={st.savedQtyLabel || ''}
+                        onChange={(e) => {
+                          const next = [...goalForm.subTasks];
+                          next[idx] = { ...st, savedQtyLabel: e.target.value };
+                          setGoalForm({ ...goalForm, subTasks: next });
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <input
+                          placeholder="Goal (e.g. 6 poun)"
+                          value={st.targetQtyLabel || ''}
+                          onChange={(e) => {
+                            const next = [...goalForm.subTasks];
+                            next[idx] = { ...st, targetQtyLabel: e.target.value };
+                            setGoalForm({ ...goalForm, subTasks: next });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="icon-btn-danger"
+                          onClick={() =>
+                            setGoalForm({
+                              ...goalForm,
+                              subTasks: goalForm.subTasks.filter((_, i) => i !== idx),
+                            })
+                          }
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <label>
+                  Notes (Optional)
+                  <input
+                    placeholder="e.g., Accumulate 5-6 poun gold gradually before ceremony"
+                    value={goalForm.notes}
+                    onChange={(e) => setGoalForm({ ...goalForm, notes: e.target.value })}
+                  />
+                </label>
+
+                <div className="modal-actions">
+                  <button type="button" className="btn-ghost" onClick={() => setModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    {modal.editItem ? 'Update Goal' : 'Save Goal'}
                   </button>
                 </div>
               </form>

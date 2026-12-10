@@ -42,6 +42,7 @@ import {
   consumePendingSharedSmsText,
   listenForSharedSmsText,
   parseAndDedupSmsContent,
+  restoreMobileKeyboard,
 } from './services/smsReceiptSync';
 import { syncDueDateNotifications } from './services/notifications';
 import type {
@@ -151,6 +152,64 @@ export function App() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Restore focus & soft keyboard when returning from another app (Point 1)
+  useEffect(() => {
+    let lastFocused: HTMLElement | null = null;
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        const inputType = (target as HTMLInputElement).type;
+        if (inputType !== 'checkbox' && inputType !== 'radio' && inputType !== 'file') {
+          lastFocused = target;
+        }
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.tagName !== 'INPUT' &&
+        target.tagName !== 'TEXTAREA' &&
+        target.tagName !== 'SELECT'
+      ) {
+        lastFocused = null;
+      }
+    };
+    const restoreInputFocus = () => {
+      if (!lastFocused || !document.body.contains(lastFocused)) return;
+      const el = lastFocused;
+      window.setTimeout(() => {
+        if (document.body.contains(el)) {
+          el.focus({ preventScroll: true });
+          restoreMobileKeyboard();
+        }
+      }, 90);
+    };
+
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('pointerdown', onPointerDown);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') restoreInputFocus();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    let capFocusHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) restoreInputFocus();
+      }).then((h) => {
+        capFocusHandle = h;
+      });
+    }
+
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('visibilitychange', onVis);
+      capFocusHandle?.remove();
+    };
+  }, []);
 
   // Auto-sync when returning to foreground on Android APK or switching back to browser tab
   useEffect(() => {

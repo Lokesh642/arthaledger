@@ -172,7 +172,9 @@ export const FriendsTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, o
                 <input
                   required
                   type="number"
-                  min="1"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0.01"
                   value={form.amount}
                   onChange={(e) => setForm({ ...form, amount: e.target.value })}
                 />
@@ -388,7 +390,9 @@ export const FriendsTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, o
                   <input
                     required
                     type="number"
-                    min="1"
+                    step="0.01"
+                    inputMode="decimal"
+                    min="0.01"
                     value={editingTx.amount}
                     onChange={(e) =>
                       setEditingTx({ ...editingTx, amount: Number(e.target.value) || 0 })

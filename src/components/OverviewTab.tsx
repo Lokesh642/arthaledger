@@ -12,8 +12,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { formatINR, formatMonthLabel } from '../../shared/financeEngine';
-import type { ActiveTab, FinancialReport, Ledger } from '../types/finance';
-import { getAnimeRank } from './AnimeSystem';
+import type { ActiveTab, AnimeThemeId, FinancialReport, Ledger } from '../types/finance';
+import { ANIME_THEMES, getAnimeRank } from './AnimeSystem';
 import { CashflowAllocationBar, DonutBreakdown, MonthlyTrendChart, StabilityGauge } from './Charts';
 
 interface Props {
@@ -46,7 +46,11 @@ export const OverviewTab: React.FC<Props> = ({
     suggestions,
   } = report;
   const userName = report.profile.userName || 'Loki';
-  const animeRank = getAnimeRank(stability.score, userName);
+  const activeTheme: AnimeThemeId = ANIME_THEMES.some((t) => t.id === ledger.profile.animeTheme)
+    ? (ledger.profile.animeTheme as AnimeThemeId)
+    : 'naruto';
+  const themeInfo = ANIME_THEMES.find((t) => t.id === activeTheme) || ANIME_THEMES[0];
+  const animeRank = getAnimeRank(stability.score, userName, activeTheme);
 
   const liabilitySlices = [
     { label: 'Term & Personal Loans', value: liabilities.loansMonthly, color: '#6366f1' },
@@ -87,13 +91,35 @@ export const OverviewTab: React.FC<Props> = ({
       <section className="card anime-hero-card">
         <div className="anime-hero-inner">
           <div>
-            <div className="hero-eyebrow">
+            <div className="hero-eyebrow" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className={`anime-rank-badge ${animeRank.cls}`}>
                 {animeRank.icon} {animeRank.rank} · {animeRank.title}
+              </span>
+              <span className="pill-neutral" style={{ fontSize: '0.72rem' }}>
+                {themeInfo.label}
               </span>
             </div>
             <h2 className="hero-greeting">Welcome back, {userName}</h2>
             <p className="muted-sm">{animeRank.quote}</p>
+            {(liabilities.debtFreeDate || report.goals.activeCount > 0) && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                {liabilities.debtFreeDate && (
+                  <span className="pill-neutral tabular">
+                    Debt-Free Target: {formatMonthLabel(liabilities.debtFreeDate)} ({liabilities.debtFreeMonths} mo)
+                  </span>
+                )}
+                {report.goals.activeCount > 0 && (
+                  <button
+                    type="button"
+                    className="pill-good tabular"
+                    style={{ border: 0, cursor: 'pointer' }}
+                    onClick={() => onNavigate('investments')}
+                  >
+                    Goals: {report.goals.activeCount} active ({report.goals.overallPct.toFixed(0)}%)
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="hero-quick-stats tabular">
             <div className="hero-stat-pill">

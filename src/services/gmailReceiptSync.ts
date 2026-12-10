@@ -1,6 +1,8 @@
 import {
   deduplicateImportedTransactions,
+  parseGmailCreditCardBill,
   parseGmailReceiptMessage,
+  type ParsedCreditCardBillCandidate,
   type ParsedImportCandidate,
 } from '../../shared/financeEngine';
 import type { Ledger } from '../types/finance';
@@ -268,4 +270,82 @@ export async function syncGmailInboxReceipts(
     totalMatched,
     syncedAt: new Date().toISOString(),
   };
+}
+
+const GMAIL_CC_STATEMENT_QUERY =
+  '-in:trash -in:spam subject:(statement OR "e-statement" OR "credit card" OR "amount due" OR "card bill")';
+
+export async function scanGmailCreditCardStatements(
+  existingLedger: Ledger,
+  maxMessages = 60
+): Promise<ParsedCreditCardBillCandidate[]> {
+  let auth = await ensureValidAccessToken();
+  const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
+  listUrl.searchParams.set('q', GMAIL_CC_STATEMENT_QUERY);
+  listUrl.searchParams.set('maxResults', String(maxMessages));
+
+  let listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
+  if (listRes.status === 403 || listRes.status === 401) {
+    auth = await connectGoogleDrive(true);
+    listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
+  }
+  if (!listRes.ok) {
+    const errText = await listRes.text();
+    throw new Error(`Gmail card statement search failed (${listRes.status}): ${errText}`);
+  }
+
+  const listJson = await listRes.json();
+  const msgs = Array.isArray(listJson.messages) ? listJson.messages : [];
+  const knownBillIds = new Set(
+    (existingLedger.creditCardBills || [])
+      .map((b) => b.sourceMessageId)
+      .filter((x): x is string => Boolean(x))
+  );
+
+  const toFetch = msgs
+    .map((m: { id?: string }) => m.id)
+    .filter((id: string | undefined): id is string => Boolean(id && !knownBillIds.has(id)));
+
+  const results: ParsedCreditCardBillCandidate[] = [];
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
+    const slice = toFetch.slice(i, i + BATCH_SIZE);
+    const parsedBatch = await Promise.all(
+      slice.map(async (msgId: string) => {
+        const res = await gmailFetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`,
+          auth.accessToken
+        );
+        if (!res.ok) return null;
+        const msgJson = await res.json();
+        const headers: Array<{ name: string; value: string }> = msgJson.payload?.headers || [];
+        const getHeader = (name: string) =>
+          headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+
+        const internalMs = Number(msgJson.internalDate);
+        const dateObj =
+          !Number.isNaN(internalMs) && internalMs > 0
+            ? new Date(internalMs)
+            : getHeader('Date')
+            ? new Date(getHeader('Date'))
+            : new Date();
+        const dateIso = !Number.isNaN(dateObj.getTime())
+          ? formatLocalIsoDate(dateObj)
+          : formatLocalIsoDate(new Date());
+
+        const bodyText = extractBodyText(msgJson.payload) || String(msgJson.snippet || '');
+        return parseGmailCreditCardBill({
+          id: msgId,
+          from: getHeader('From'),
+          subject: getHeader('Subject'),
+          bodyText,
+          dateIso,
+        });
+      })
+    );
+    for (const c of parsedBatch) {
+      if (c) results.push(c);
+    }
+  }
+  return results;
 }
