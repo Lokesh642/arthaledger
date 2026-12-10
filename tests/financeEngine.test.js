@@ -18,6 +18,7 @@ import {
   computeMonthlyTrends,
   computeOtherExpensesSummary,
   computeRemainingMonths,
+  computeSubTaskProgress,
   computeUpcomingDueDates,
   deduplicateImportedTransactions,
   formatMonthLabel,
@@ -679,6 +680,52 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(metalReport.savingsAndInvestments.goldTotalGrams, 0.4);
     assert.equal(metalReport.savingsAndInvestments.goldTotalPoun, 0.05);
     assert.equal(metalReport.savingsAndInvestments.silverTotalGrams, 125.125);
+
+    // 5. Sub-task progress with Poun target (6 poun) & Grams saved (0.4015g) + Re-evaluated CC parser
+    const goldTaskProg = computeSubTaskProgress({
+      title: 'Marriage Gold',
+      criteria: 'poun',
+      targetValue: 6,
+      targetUnit: 'poun',
+      savedValue: 0.4015,
+      savedUnit: 'grams',
+      completed: false,
+    });
+    assert.ok(Math.abs(goldTaskProg.pct - (0.4015 / 48) * 100) < 0.01);
+    assert.ok(goldTaskProg.savedDisplay.includes('0.4015 g'));
+    assert.ok(goldTaskProg.targetDisplay.includes('6 poun'));
+
+    const savedCards = [
+      { id: 'sc-1', cardName: 'Amazon Pay ICICI', bankName: 'ICICI', last4: '4321', othersUsageAmount: 0 },
+      { id: 'sc-2', cardName: 'Axis Flipkart', bankName: 'Axis', last4: '9012', othersUsageAmount: 14500 },
+    ];
+    const novStmtInDec = parseGmailCreditCardBill(
+      {
+        id: 'stmt-nov',
+        from: 'estatement@icicibank.com',
+        subject: 'Your Amazon Pay ICICI Credit Card Statement for November 2026',
+        bodyText: 'Card ending XX4321 Total Amount Due (Rs.): 18,450.00 Minimum Amount Due: Rs. 922.50 Due Date: 2026-12-20 Fuel surcharge waiver Rs. 35',
+        dateIso: '2026-12-03',
+      },
+      savedCards
+    );
+    assert.equal(novStmtInDec.billingMonth, '2026-11');
+    assert.equal(novStmtInDec.matchedSavedCardId, 'sc-1');
+    assert.equal(novStmtInDec.statementAmount, 18450);
+
+    const pdfOnlyStmt = parseGmailCreditCardBill(
+      {
+        id: 'stmt-pdf-only',
+        from: 'alerts@axisbank.com',
+        subject: 'Monthly Statement for November 2026 - Card ending 9012',
+        bodyText: 'Please view attached PDF statement. Fuel surcharge waiver Rs. 27 credited.',
+        dateIso: '2026-12-04',
+      },
+      savedCards
+    );
+    assert.equal(pdfOnlyStmt.statementAmount, 0);
+    assert.equal(pdfOnlyStmt.amountInPdf, true);
+    assert.equal(pdfOnlyStmt.matchedSavedCardId, 'sc-2');
   });
 });
 

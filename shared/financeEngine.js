@@ -1069,6 +1069,73 @@ export function computeMetalPurityFactor(purity) {
   return METAL_PURITY_FACTORS[purity] ?? 1;
 }
 
+/**
+ * Compute normalized sub-task progress supporting cross-unit Gold (e.g. target 6 poun, saved 0.4015 grams),
+ * currency ₹, counts, and legacy labels.
+ */
+export function computeSubTaskProgress(st, wealthGoldGrams = 0) {
+  const isWeight =
+    st?.criteria === 'poun' ||
+    st?.criteria === 'grams' ||
+    st?.targetUnit === 'poun' ||
+    st?.targetUnit === 'grams' ||
+    st?.savedUnit === 'poun' ||
+    st?.savedUnit === 'grams';
+
+  if (isWeight) {
+    const tgtRaw = Number(st?.targetValue) || 0;
+    const tgtGrams = (st?.targetUnit || st?.criteria) === 'poun' ? tgtRaw * GRAMS_PER_POUN : tgtRaw;
+    const savRaw = Number(st?.savedValue) || 0;
+    const manualGrams =
+      (st?.savedUnit || st?.criteria || 'grams') === 'poun' ? savRaw * GRAMS_PER_POUN : savRaw;
+    const effectiveGrams =
+      manualGrams + (st?.linkWealthGold ? Math.max(0, Number(wealthGoldGrams) || 0) : 0);
+
+    const pct = st?.completed
+      ? 100
+      : tgtGrams > 0
+      ? Math.min(100, (effectiveGrams / tgtGrams) * 100)
+      : 0;
+    const remGrams = Math.max(0, tgtGrams - effectiveGrams);
+    const savedDisplay =
+      effectiveGrams > 0
+        ? `${effectiveGrams.toFixed(4)} g (${(effectiveGrams / GRAMS_PER_POUN).toFixed(3)} poun)`
+        : '0.0000 g';
+    const targetDisplay =
+      tgtGrams > 0
+        ? (st?.targetUnit || st?.criteria) === 'poun'
+          ? `${tgtRaw} poun (${tgtGrams.toFixed(2)} g)`
+          : `${tgtGrams.toFixed(4)} g`
+        : st?.targetQtyLabel || 'Goal';
+    const remainingDisplay =
+      remGrams > 0
+        ? `${remGrams.toFixed(4)} g (${(remGrams / GRAMS_PER_POUN).toFixed(3)} poun) left`
+        : 'Target reached';
+    return { pct, savedDisplay, targetDisplay, remainingDisplay };
+  }
+
+  const tgtVal = Number(st?.targetValue ?? st?.targetAmount) || 0;
+  const savVal = Number(st?.savedValue ?? st?.savedAmount) || 0;
+  if (tgtVal > 0) {
+    const pct = st?.completed ? 100 : Math.min(100, (savVal / tgtVal) * 100);
+    const isCur = st?.criteria === 'currency' || st?.targetUnit === '₹' || Boolean(st?.targetAmount);
+    const unit = isCur ? '' : ` ${st?.targetUnit || 'units'}`;
+    const savedDisplay = isCur ? formatINR(savVal) : `${savVal}${unit}`;
+    const targetDisplay = isCur ? formatINR(tgtVal) : `${tgtVal}${unit}`;
+    const rem = Math.max(0, tgtVal - savVal);
+    const remainingDisplay =
+      rem > 0 ? (isCur ? `${formatINR(rem)} left` : `${rem}${unit} left`) : 'Target reached';
+    return { pct, savedDisplay, targetDisplay, remainingDisplay };
+  }
+
+  return {
+    pct: st?.completed ? 100 : 0,
+    savedDisplay: st?.savedQtyLabel || (st?.completed ? 'Done' : 'Pending'),
+    targetDisplay: st?.targetQtyLabel || 'Task',
+    remainingDisplay: st?.completed ? 'Completed' : 'In progress',
+  };
+}
+
 export function computeGoalsSummary(goals = []) {
   const active = (goals || []).filter((g) => !g?.deletedAt);
   let activeCount = 0;
@@ -2737,7 +2804,29 @@ export function deduplicateImportedTransactions(candidates = [], existingLedger 
  * Extracts bank/card hint, last 4 digits, total amount due, minimum due, billing month, and due date.
  * @param {object} email
  */
-export function parseGmailCreditCardBill(email) {
+const FULL_MONTH_MAP = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+};
+
+/**
+ * Parse a Gmail Credit Card Statement / Bill / Due Alert email for selective import in Liabilities.
+ * Matches against the user's Saved Credit Card Directory (last 4 digits & bank hint), extracts
+ * statement billing month ("Statement for November/December"), and avoids small surcharge/fee noise.
+ * @param {object} email
+ * @param {Array} [savedCards]
+ */
+export function parseGmailCreditCardBill(email, savedCards = []) {
   const id = String(email?.id || '');
   const from = String(email?.from || '');
   const subject = String(email?.subject || '');
@@ -2745,8 +2834,16 @@ export function parseGmailCreditCardBill(email) {
   const combined = `${subject}\n${bodyText}`;
   if (!id || !combined.trim()) return null;
 
+  if (
+    /\b(otp|verification\s*code|transaction\s*alert|spent\s*(?:rs|inr|₹)|has\s*been\s*used\s*at|debited\s*(?:at|for|to)|reward\s*points?|emi\s*conversion\s*offer|cashback\s*credited|upgrade\s*your\s*card|limit\s*enhancement|fuel\s*surcharge)\b/i.test(
+      subject
+    )
+  ) {
+    return null;
+  }
+
   const isStatement =
-    /\b(e[\-\s]?statement|credit\s*card\s*statement|statement\s*(?:for|of)\s*(?:your|.*card)|total\s*amount\s*due|minimum\s*amount\s*due|credit\s*card\s*bill|bill\s*(?:generated|summary)|payment\s*due\s*date)\b/i.test(
+    /\b(e[\-\s]?statement|credit\s*card\s*statement|monthly\s*statement|statement\s*(?:for|of)\s*(?:the\s*month|your|.*card|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|total\s*(?:amount\s*)?due|minimum\s*(?:amount\s*)?due|credit\s*card\s*bill|bill\s*(?:generated|summary)|payment\s*due\s*date)\b/i.test(
       combined
     );
   const isPaymentConfirm =
@@ -2755,52 +2852,138 @@ export function parseGmailCreditCardBill(email) {
     );
   if (!isStatement || isPaymentConfirm) return null;
 
-  const totalMatch = combined.match(
-    /(?:total\s*amount\s*due|total\s*due|statement\s*(?:amount|balance|total)|bill\s*amount)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
-  );
-  const statementAmount = totalMatch
-    ? Number(totalMatch[1].replace(/,/g, ''))
-    : extractTransactionAmount(combined);
-  if (!statementAmount || Number.isNaN(statementAmount) || statementAmount <= 0 || statementAmount > 2500000) {
-    return null;
-  }
-
-  const minMatch = combined.match(
-    /(?:minimum\s*amount\s*due|min\.?\s*(?:amount\s*)?due)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
-  );
-  const minimumDue = minMatch ? Number(minMatch[1].replace(/,/g, '')) : Math.round(statementAmount * 0.05);
-
   const last4Match = combined.match(
-    /(?:card\s*(?:no\.?|number)|ending(?:\s*(?:with|in))?|x{2,}|\*+)\s*[\-*xX]*([0-9]{4})\b/i
+    /(?:ending(?:\s*(?:with|in))?\s*[*xX•\-]*|\bcard\s*(?:no\.?|number|#)?\s*[:\-]?\s*(?:\d{4,6}[*xX•]+|[*xX•\-]+)?|(?:x{2,}|\*{2,}|•{2,})\s*[\-]?)\s*([0-9]{4})\b/i
   );
   const cardLast4 = last4Match ? last4Match[1] : undefined;
 
-  let cardHint = 'Credit Card';
-  if (/amazon\s*pay\s*icici/i.test(combined)) cardHint = 'Amazon Pay ICICI';
-  else if (/flipkart\s*axis/i.test(combined)) cardHint = 'Flipkart Axis';
-  else if (/swiggy\s*hdfc/i.test(combined)) cardHint = 'Swiggy HDFC';
-  else if (/icici/i.test(combined) || /icici/i.test(from)) cardHint = 'ICICI Credit Card';
-  else if (/hdfc/i.test(combined) || /hdfc/i.test(from)) cardHint = 'HDFC Credit Card';
-  else if (/axis/i.test(combined) || /axis/i.test(from)) cardHint = 'Axis Credit Card';
-  else if (/sbi/i.test(combined) || /sbi/i.test(from)) cardHint = 'SBI Credit Card';
-  else if (/kotak/i.test(combined) || /kotak/i.test(from)) cardHint = 'Kotak Credit Card';
-  else if (/amex|american\s*express/i.test(combined)) cardHint = 'Amex Credit Card';
+  let matchedSavedCard = null;
+  if (Array.isArray(savedCards) && savedCards.length > 0) {
+    if (cardLast4) {
+      matchedSavedCard = savedCards.find((c) => String(c.last4 || '').trim() === cardLast4) || null;
+    }
+    if (!matchedSavedCard) {
+      matchedSavedCard =
+        savedCards.find(
+          (c) =>
+            (c.last4 && new RegExp(`(?:x|\\*|•|ending\\s*|\\b)[*xX•\\s\\-]*${c.last4}\\b`, 'i').test(combined)) ||
+            (c.bankName && new RegExp(`\\b${c.bankName.trim()}\\b`, 'i').test(combined))
+        ) || null;
+    }
+  }
+  const effectiveLast4 = matchedSavedCard?.last4 || cardLast4;
+
+  const cleanedForAmounts = combined.replace(
+    /(?:fuel\s*surcharge|surcharge\s*waiver|late\s*(?:payment\s*)?fee|annual\s*fee|joining\s*fee|gst|igst|reward\s*points?|cashback|save\s*up\s*to)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?/gi,
+    ' '
+  );
+
+  const totalLabelMatch = cleanedForAmounts.match(
+    /(?:total\s*(?:amount\s*)?due|total\s*outstanding|net\s*amount\s*due|total\s*payment\s*due|statement\s*(?:amount|balance|total)|current\s*total\s*due|bill\s*amount)\s*(?:\((?:in\s*)?(?:₹|rs\.?|inr)\))?\s*(?:[:\-*]+\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?|inr))\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+
+  const minMatch = cleanedForAmounts.match(
+    /(?:minimum\s*(?:amount\s*)?due|min\.?\s*(?:amount\s*)?due|mad)\s*(?:\((?:in\s*)?(?:₹|rs\.?|inr)\))?\s*(?:[:\-*]+\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?|inr))\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+
+  let tableTotal = 0;
+  let tableMin = 0;
+  if (!totalLabelMatch) {
+    const tableBlockMatch = cleanedForAmounts.match(
+      /total\s*(?:amount\s*)?due[\s\S]{0,160}?(?:minimum\s*(?:amount\s*)?due|due\s*date)[\s\S]{0,220}/i
+    );
+    if (tableBlockMatch) {
+      let nums = [...tableBlockMatch[0].matchAll(/(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/gi)]
+        .map((m) => Number(m[1].replace(/,/g, '')))
+        .filter((n) => n >= 100 && n <= 2500000);
+      if (nums.length === 0 && /\((?:in\s*)?(?:₹|rs\.?|inr)\)/i.test(tableBlockMatch[0])) {
+        nums = [...tableBlockMatch[0].matchAll(/\b([0-9]{1,2}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]{3,7}\.[0-9]{2})\b/g)]
+          .map((m) => Number(m[1].replace(/,/g, '')))
+          .filter((n) => n >= 100 && n <= 2500000);
+      }
+      if (nums.length >= 2) {
+        tableTotal = Math.max(nums[0], nums[1]);
+        tableMin = Math.min(nums[0], nums[1]);
+      } else if (nums.length === 1) {
+        tableTotal = nums[0];
+      }
+    }
+  }
+
+  let statementAmount = totalLabelMatch
+    ? Number(totalLabelMatch[1].replace(/,/g, ''))
+    : tableTotal;
+  let minimumDue = minMatch ? Number(minMatch[1].replace(/,/g, '')) : tableMin;
+
+  if (Number.isNaN(statementAmount) || statementAmount < 100 || statementAmount > 2500000) {
+    statementAmount = 0;
+  }
+  if (!minimumDue && statementAmount > 0) {
+    minimumDue = Math.round(statementAmount * 0.05);
+  }
+  if (minimumDue > statementAmount && statementAmount > 0) {
+    const tmp = statementAmount;
+    statementAmount = minimumDue;
+    minimumDue = tmp;
+  }
+
+  const amountInPdf = statementAmount === 0;
+  if (amountInPdf && !matchedSavedCard && !effectiveLast4) {
+    return null;
+  }
+
+  let cardHint = matchedSavedCard?.cardName || 'Credit Card';
+  if (!matchedSavedCard) {
+    if (/amazon\s*pay\s*icici/i.test(combined)) cardHint = 'Amazon Pay ICICI';
+    else if (/flipkart\s*axis/i.test(combined)) cardHint = 'Flipkart Axis';
+    else if (/swiggy\s*hdfc/i.test(combined)) cardHint = 'Swiggy HDFC';
+    else if (/icici/i.test(combined) || /icici/i.test(from)) cardHint = 'ICICI Credit Card';
+    else if (/hdfc/i.test(combined) || /hdfc/i.test(from)) cardHint = 'HDFC Credit Card';
+    else if (/axis/i.test(combined) || /axis/i.test(from)) cardHint = 'Axis Credit Card';
+    else if (/sbi/i.test(combined) || /sbi/i.test(from)) cardHint = 'SBI Credit Card';
+    else if (/kotak/i.test(combined) || /kotak/i.test(from)) cardHint = 'Kotak Credit Card';
+    else if (/amex|american\s*express/i.test(combined)) cardHint = 'Amex Credit Card';
+  }
 
   const dateIso =
     email?.dateIso && /^\d{4}-\d{2}-\d{2}/.test(email.dateIso)
       ? email.dateIso.slice(0, 10)
       : new Date().toISOString().slice(0, 10);
-  const billingMonth = dateIso.slice(0, 7);
+
+  let billingMonth = dateIso.slice(0, 7);
+  const stmtMonthMatch = combined.match(
+    /(?:statement\s*(?:for(?:\s*the\s*month\s*of)?|period|month)|bill\s*for)\s*[:\-]?\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:\s*['\-,\s]*(\d{2,4}))?/i
+  );
+  if (stmtMonthMatch) {
+    const mm = FULL_MONTH_MAP[stmtMonthMatch[1].toLowerCase()];
+    let yr = dateIso.slice(0, 4);
+    if (stmtMonthMatch[2]) {
+      yr = stmtMonthMatch[2].length === 2 ? `20${stmtMonthMatch[2]}` : stmtMonthMatch[2];
+    } else if (mm) {
+      const emailMm = Number(dateIso.slice(5, 7));
+      if (Number(mm) > emailMm + 1) {
+        yr = String(Number(yr) - 1);
+      }
+    }
+    if (mm) billingMonth = `${yr}-${mm}`;
+  }
 
   let dueDate = dateIso;
   const dueIsoMatch = combined.match(/due\s*(?:date|by|on)\s*[:\-]?\s*(20\d{2}-\d{2}-\d{2})/i);
   const dueDmyMatch = combined.match(
     /due\s*(?:date|by|on)\s*[:\-]?\s*(\d{2})[\/\-](\d{2})[\/\-](20\d{2})/i
   );
+  const dueWordMatch = combined.match(
+    /due\s*(?:date|by|on)\s*[:\-]?\s*(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*,?\s*(20\d{2})/i
+  );
   if (dueIsoMatch) {
     dueDate = dueIsoMatch[1];
   } else if (dueDmyMatch) {
     dueDate = `${dueDmyMatch[3]}-${dueDmyMatch[2]}-${dueDmyMatch[1]}`;
+  } else if (dueWordMatch) {
+    const dStr = String(Number(dueWordMatch[1])).padStart(2, '0');
+    const mStr = FULL_MONTH_MAP[dueWordMatch[2].toLowerCase()] || '01';
+    dueDate = `${dueWordMatch[3]}-${mStr}-${dStr}`;
   } else {
     const dt = new Date(`${dateIso}T00:00:00Z`);
     if (!Number.isNaN(dt.getTime())) {
@@ -2811,10 +2994,12 @@ export function parseGmailCreditCardBill(email) {
 
   return {
     sourceMessageId: id,
-    cardHint: cardLast4 ? `${cardHint} (••${cardLast4})` : cardHint,
-    cardLast4,
+    cardHint: effectiveLast4 && !cardHint.includes(effectiveLast4) ? `${cardHint} (••${effectiveLast4})` : cardHint,
+    cardLast4: effectiveLast4,
+    matchedSavedCardId: matchedSavedCard?.id,
     statementAmount,
     minimumDue,
+    amountInPdf,
     billingMonth,
     dueDate,
     subject: subject.replace(/^(re|fwd):\s*/i, '').trim().slice(0, 72),

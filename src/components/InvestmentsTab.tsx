@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Flag, Pencil, PiggyBank, Plus, RefreshCw, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
-import { GRAMS_PER_POUN, formatINR } from '../../shared/financeEngine';
+import { computeSubTaskProgress, formatINR, GRAMS_PER_POUN } from '../../shared/financeEngine';
 import {
   fetchLiveMetalRates,
   getCachedMetalRates,
@@ -677,35 +677,46 @@ export const InvestmentsTab: React.FC<Props> = ({
                   <GoalJourneyTrack theme={activeTheme} pct={pct} category={goal.category} />
 
                   {goal.subTasks && goal.subTasks.length > 0 && (
-                    <div className="compact-list" style={{ gap: 6 }}>
-                      {goal.subTasks.map((st) => (
-                        <div key={st.id} className="goal-subtask-row">
-                          <label className="checkbox-row" style={{ margin: 0, flex: 1 }}>
-                            <input
-                              type="checkbox"
-                              checked={st.completed}
-                              onChange={() => toggleSubTask(goal, st.id)}
+                    <div className="compact-list" style={{ gap: 8 }}>
+                      {goal.subTasks.map((st) => {
+                        const subProg = computeSubTaskProgress(
+                          st,
+                          savingsAndInvestments.goldTotalGrams
+                        );
+                        return (
+                          <div key={st.id} className="goal-subtask-card">
+                            <div className="goal-subtask-row" style={{ padding: 0, background: 'transparent' }}>
+                              <label className="checkbox-row" style={{ margin: 0, flex: 1 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={st.completed}
+                                  onChange={() => toggleSubTask(goal, st.id)}
+                                />
+                                <strong
+                                  style={{
+                                    textDecoration: st.completed ? 'line-through' : 'none',
+                                    opacity: st.completed ? 0.65 : 1,
+                                  }}
+                                >
+                                  {st.title}
+                                </strong>
+                              </label>
+                              <span className="pill-neutral tabular" style={{ fontSize: '0.72rem' }}>
+                                {subProg.pct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="muted-xs tabular">
+                              {subProg.savedDisplay} / {subProg.targetDisplay} · {subProg.remainingDisplay}
+                            </div>
+                            <GoalJourneyTrack
+                              theme={activeTheme}
+                              pct={subProg.pct}
+                              category={st.title}
+                              compact
                             />
-                            <span
-                              style={{
-                                textDecoration: st.completed ? 'line-through' : 'none',
-                                opacity: st.completed ? 0.65 : 1,
-                              }}
-                            >
-                              {st.title}
-                            </span>
-                          </label>
-                          <span className="muted-xs tabular">
-                            {st.targetQtyLabel
-                              ? `${st.savedQtyLabel || '0'} / ${st.targetQtyLabel}`
-                              : st.targetAmount
-                              ? `${formatINR(st.savedAmount || 0)} / ${formatINR(st.targetAmount)}`
-                              : st.completed
-                              ? 'Done'
-                              : 'Pending'}
-                          </span>
-                        </div>
-                      ))}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                   {(goal.category === 'Wedding & Gold' ||
@@ -1392,6 +1403,9 @@ export const InvestmentsTab: React.FC<Props> = ({
                             {
                               id: `st-${Date.now()}-${goalForm.subTasks.length}`,
                               title: '',
+                              criteria: 'currency',
+                              targetUnit: '₹',
+                              savedUnit: '₹',
                               completed: false,
                             },
                           ],
@@ -1401,51 +1415,169 @@ export const InvestmentsTab: React.FC<Props> = ({
                       <Plus size={12} /> Add Sub-Task
                     </button>
                   </div>
-                  {goalForm.subTasks.map((st, idx) => (
-                    <div key={st.id} className="form-row-3" style={{ marginBottom: 6 }}>
-                      <input
-                        placeholder="Task (e.g. Gold / Braces / Cash)"
-                        value={st.title}
-                        onChange={(e) => {
-                          const next = [...goalForm.subTasks];
-                          next[idx] = { ...st, title: e.target.value };
-                          setGoalForm({ ...goalForm, subTasks: next });
-                        }}
-                      />
-                      <input
-                        placeholder="Saved (e.g. 2 poun / ₹50k)"
-                        value={st.savedQtyLabel || ''}
-                        onChange={(e) => {
-                          const next = [...goalForm.subTasks];
-                          next[idx] = { ...st, savedQtyLabel: e.target.value };
-                          setGoalForm({ ...goalForm, subTasks: next });
-                        }}
-                      />
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <input
-                          placeholder="Goal (e.g. 6 poun)"
-                          value={st.targetQtyLabel || ''}
-                          onChange={(e) => {
-                            const next = [...goalForm.subTasks];
-                            next[idx] = { ...st, targetQtyLabel: e.target.value };
-                            setGoalForm({ ...goalForm, subTasks: next });
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="icon-btn-danger"
-                          onClick={() =>
-                            setGoalForm({
-                              ...goalForm,
-                              subTasks: goalForm.subTasks.filter((_, i) => i !== idx),
-                            })
-                          }
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                  {goalForm.subTasks.map((st, idx) => {
+                    const crit = st.criteria || 'currency';
+                    const isWeight = crit === 'poun' || crit === 'grams';
+                    return (
+                      <div key={st.id} className="goal-subtask-card" style={{ marginBottom: 8 }}>
+                        <div className="form-row-2">
+                          <input
+                            placeholder="Task title (e.g., Gold / Ceremony / Dental)"
+                            value={st.title}
+                            onChange={(e) => {
+                              const next = [...goalForm.subTasks];
+                              next[idx] = { ...st, title: e.target.value };
+                              setGoalForm({ ...goalForm, subTasks: next });
+                            }}
+                          />
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <select
+                              value={crit}
+                              onChange={(e) => {
+                                const c = e.target.value as NonNullable<GoalSubTask['criteria']>;
+                                const defUnit =
+                                  c === 'poun'
+                                    ? 'poun'
+                                    : c === 'grams'
+                                    ? 'grams'
+                                    : c === 'currency'
+                                    ? '₹'
+                                    : 'units';
+                                const next = [...goalForm.subTasks];
+                                next[idx] = {
+                                  ...st,
+                                  criteria: c,
+                                  targetUnit: defUnit,
+                                  savedUnit: c === 'poun' ? 'grams' : defUnit,
+                                };
+                                setGoalForm({ ...goalForm, subTasks: next });
+                              }}
+                            >
+                              <option value="currency">Money (₹)</option>
+                              <option value="poun">Gold — Poun (1 poun = 8g)</option>
+                              <option value="grams">Weight — Grams (0.0001)</option>
+                              <option value="count">Count / Milestone</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="icon-btn-danger"
+                              onClick={() =>
+                                setGoalForm({
+                                  ...goalForm,
+                                  subTasks: goalForm.subTasks.filter((_, i) => i !== idx),
+                                })
+                              }
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="form-row-2">
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <input
+                              type="number"
+                              step="0.0001"
+                              inputMode="decimal"
+                              min="0"
+                              placeholder="Target (e.g. 6)"
+                              value={st.targetValue ?? ''}
+                              onChange={(e) => {
+                                const next = [...goalForm.subTasks];
+                                next[idx] = {
+                                  ...st,
+                                  targetValue: e.target.value ? Number(e.target.value) : undefined,
+                                };
+                                setGoalForm({ ...goalForm, subTasks: next });
+                              }}
+                            />
+                            <select
+                              value={st.targetUnit || (isWeight ? 'poun' : crit === 'currency' ? '₹' : 'units')}
+                              onChange={(e) => {
+                                const next = [...goalForm.subTasks];
+                                next[idx] = {
+                                  ...st,
+                                  targetUnit: e.target.value as GoalSubTask['targetUnit'],
+                                };
+                                setGoalForm({ ...goalForm, subTasks: next });
+                              }}
+                              style={{ maxWidth: 96 }}
+                            >
+                              {isWeight ? (
+                                <>
+                                  <option value="poun">Poun</option>
+                                  <option value="grams">Grams</option>
+                                </>
+                              ) : crit === 'currency' ? (
+                                <option value="₹">₹</option>
+                              ) : (
+                                <option value="units">Units</option>
+                              )}
+                            </select>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <input
+                              type="number"
+                              step="0.0001"
+                              inputMode="decimal"
+                              min="0"
+                              placeholder="Accumulated (e.g. 0.4015)"
+                              value={st.savedValue ?? ''}
+                              onChange={(e) => {
+                                const next = [...goalForm.subTasks];
+                                next[idx] = {
+                                  ...st,
+                                  savedValue: e.target.value ? Number(e.target.value) : undefined,
+                                };
+                                setGoalForm({ ...goalForm, subTasks: next });
+                              }}
+                            />
+                            <select
+                              value={st.savedUnit || (isWeight ? 'grams' : crit === 'currency' ? '₹' : 'units')}
+                              onChange={(e) => {
+                                const next = [...goalForm.subTasks];
+                                next[idx] = {
+                                  ...st,
+                                  savedUnit: e.target.value as GoalSubTask['savedUnit'],
+                                };
+                                setGoalForm({ ...goalForm, subTasks: next });
+                              }}
+                              style={{ maxWidth: 96 }}
+                            >
+                              {isWeight ? (
+                                <>
+                                  <option value="grams">Grams</option>
+                                  <option value="poun">Poun</option>
+                                </>
+                              ) : crit === 'currency' ? (
+                                <option value="₹">₹</option>
+                              ) : (
+                                <option value="units">Units</option>
+                              )}
+                            </select>
+                          </div>
+                        </div>
+
+                        {isWeight && (
+                          <label className="checkbox-row" style={{ margin: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(st.linkWealthGold)}
+                              onChange={(e) => {
+                                const next = [...goalForm.subTasks];
+                                next[idx] = { ...st, linkWealthGold: e.target.checked };
+                                setGoalForm({ ...goalForm, subTasks: next });
+                              }}
+                            />
+                            <span className="muted-xs">
+                              Auto-add Wealth Gold holdings ({savingsAndInvestments.goldTotalGrams.toFixed(4)} g)
+                            </span>
+                          </label>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <label>

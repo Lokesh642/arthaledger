@@ -53,7 +53,7 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="6.4.${GITHUB_RUN_NUMBER}"
+          ./gradlew assembleDebug --no-daemon --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="6.5.${GITHUB_RUN_NUMBER}"
       - name: Print APK Signing SHA-1 for Google OAuth
         run: |
           echo "### Android APK SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY

@@ -73,6 +73,8 @@ export const LiabilityModals: React.FC<Props> = ({
     bankName: '',
     last4: '',
     creditLimit: '',
+    othersUsageAmount: '',
+    othersUsageName: '',
     isActive: true,
     notes: '',
   });
@@ -133,8 +135,12 @@ export const LiabilityModals: React.FC<Props> = ({
         cardName: it?.cardName || defaultCard?.cardName || '',
         cardLast4: it?.cardLast4 || defaultCard?.last4 || '',
         statementAmount: it ? String(it.statementAmount) : '',
-        friendCoveredAmount: it?.friendCoveredAmount ? String(it.friendCoveredAmount) : '',
-        friendName: it?.friendName || '',
+        friendCoveredAmount: it?.friendCoveredAmount
+          ? String(it.friendCoveredAmount)
+          : defaultCard?.othersUsageAmount
+          ? String(defaultCard.othersUsageAmount)
+          : '',
+        friendName: it?.friendName || defaultCard?.othersUsageName || '',
         minimumDue: it ? String(it.minimumDue) : '',
         creditLimit: it?.creditLimit
           ? String(it.creditLimit)
@@ -153,6 +159,8 @@ export const LiabilityModals: React.FC<Props> = ({
         bankName: it?.bankName || '',
         last4: it?.last4 || '',
         creditLimit: it?.creditLimit ? String(it.creditLimit) : '',
+        othersUsageAmount: it?.othersUsageAmount ? String(it.othersUsageAmount) : '',
+        othersUsageName: it?.othersUsageName || '',
         isActive: it ? it.isActive !== false : true,
         notes: it?.notes || '',
       });
@@ -284,11 +292,14 @@ export const LiabilityModals: React.FC<Props> = ({
 
   const submitSavedCard = async (e: React.FormEvent) => {
     e.preventDefault();
+    const othersAmt = Math.max(0, Number(savedCardForm.othersUsageAmount) || 0);
     const payload: Omit<SavedCreditCardItem, 'id'> = {
       cardName: savedCardForm.cardName.trim(),
       bankName: savedCardForm.bankName.trim() || undefined,
       last4: savedCardForm.last4.replace(/\D/g, '').slice(-4),
       creditLimit: Number(savedCardForm.creditLimit) || undefined,
+      othersUsageAmount: othersAmt > 0 ? othersAmt : undefined,
+      othersUsageName: othersAmt > 0 ? savedCardForm.othersUsageName.trim() || 'Friend' : undefined,
       isActive: savedCardForm.isActive,
       notes: savedCardForm.notes.trim() || undefined,
     };
@@ -474,6 +485,32 @@ export const LiabilityModals: React.FC<Props> = ({
                 />
               </label>
             </div>
+            <div className="form-row-2">
+              <label>
+                Others Using Currently (₹)
+                <input
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="e.g., Friend Desktop EMI 14500"
+                  value={savedCardForm.othersUsageAmount}
+                  onChange={(e) =>
+                    setSavedCardForm({ ...savedCardForm, othersUsageAmount: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Friend / Other Person Name
+                <input
+                  placeholder="e.g., Karthik"
+                  value={savedCardForm.othersUsageName}
+                  onChange={(e) =>
+                    setSavedCardForm({ ...savedCardForm, othersUsageName: e.target.value })
+                  }
+                />
+              </label>
+            </div>
             <label>
               Notes (Optional)
               <input
@@ -517,6 +554,11 @@ export const LiabilityModals: React.FC<Props> = ({
                       cardName: picked ? picked.cardName : ccForm.cardName,
                       cardLast4: picked ? picked.last4 : ccForm.cardLast4,
                       creditLimit: picked?.creditLimit ? String(picked.creditLimit) : ccForm.creditLimit,
+                      friendCoveredAmount:
+                        picked?.othersUsageAmount !== undefined
+                          ? String(picked.othersUsageAmount)
+                          : ccForm.friendCoveredAmount,
+                      friendName: picked?.othersUsageName || ccForm.friendName,
                     });
                   }}
                 >

@@ -1882,10 +1882,31 @@ body:has(.modal-backdrop) .quick-fab {
   margin-bottom: 2px;
 }
 
+.goal-journey-box.compact {
+  padding: 4px 6px 2px;
+  margin: 4px 0 0;
+  border-radius: 8px;
+}
+
 .goal-journey-svg {
   width: 100%;
   height: 54px;
   display: block;
+}
+
+.goal-journey-svg.compact {
+  height: 32px;
+}
+
+.goal-subtask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.36);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.82rem;
 }
 
 .goal-card {

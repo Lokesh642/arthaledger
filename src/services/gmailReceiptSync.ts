@@ -272,16 +272,22 @@ export async function syncGmailInboxReceipts(
   };
 }
 
-const GMAIL_CC_STATEMENT_QUERY =
-  '-in:trash -in:spam subject:(statement OR "e-statement" OR "credit card" OR "amount due" OR "card bill")';
-
 export async function scanGmailCreditCardStatements(
   existingLedger: Ledger,
-  maxMessages = 60
+  maxMessages = 80
 ): Promise<ParsedCreditCardBillCandidate[]> {
   let auth = await ensureValidAccessToken();
+  const savedCards = (existingLedger.savedCreditCards || []).filter((c) => !c.deletedAt);
+  const last4Terms = savedCards
+    .map((c) => String(c.last4 || '').trim())
+    .filter((d) => /^\d{4}$/.test(d));
+  const query =
+    last4Terms.length > 0
+      ? `-in:trash -in:spam ((${last4Terms.join(' OR ')}) OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill")) (statement OR "amount due" OR "card" OR "bill")`
+      : `-in:trash -in:spam subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill")`;
+
   const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
-  listUrl.searchParams.set('q', GMAIL_CC_STATEMENT_QUERY);
+  listUrl.searchParams.set('q', query);
   listUrl.searchParams.set('maxResults', String(maxMessages));
 
   let listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
@@ -334,18 +340,23 @@ export async function scanGmailCreditCardStatements(
           : formatLocalIsoDate(new Date());
 
         const bodyText = extractBodyText(msgJson.payload) || String(msgJson.snippet || '');
-        return parseGmailCreditCardBill({
-          id: msgId,
-          from: getHeader('From'),
-          subject: getHeader('Subject'),
-          bodyText,
-          dateIso,
-        });
+        return parseGmailCreditCardBill(
+          {
+            id: msgId,
+            from: getHeader('From'),
+            subject: getHeader('Subject'),
+            bodyText,
+            dateIso,
+          },
+          savedCards
+        );
       })
     );
     for (const c of parsedBatch) {
       if (c) results.push(c);
     }
   }
+  // If user configured saved cards, prioritize matched cards first
+  results.sort((a, b) => Number(Boolean(b.matchedSavedCardId)) - Number(Boolean(a.matchedSavedCardId)));
   return results;
 }

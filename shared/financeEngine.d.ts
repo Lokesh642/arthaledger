@@ -213,8 +213,10 @@ export interface ParsedCreditCardBillCandidate {
   sourceMessageId: string;
   cardHint: string;
   cardLast4?: string;
+  matchedSavedCardId?: string;
   statementAmount: number;
   minimumDue: number;
+  amountInPdf?: boolean;
   billingMonth: string;
   dueDate: string;
   subject: string;
@@ -339,14 +341,26 @@ export const GRAMS_PER_POUN: number;
 export const TROY_OZ_TO_GRAMS: number;
 export const METAL_PURITY_FACTORS: Record<string, number>;
 export function computeMetalPurityFactor(purity?: string): number;
+export function computeSubTaskProgress(
+  subTask: any,
+  wealthGoldGrams?: number
+): {
+  pct: number;
+  savedDisplay: string;
+  targetDisplay: string;
+  remainingDisplay: string;
+};
 export function computeGoalsSummary(goals: any[]): GoalsSummary;
-export function parseGmailCreditCardBill(email: {
-  id: string;
-  from?: string;
-  subject?: string;
-  bodyText?: string;
-  dateIso?: string;
-}): ParsedCreditCardBillCandidate | null;
+export function parseGmailCreditCardBill(
+  email: {
+    id: string;
+    from?: string;
+    subject?: string;
+    bodyText?: string;
+    dateIso?: string;
+  },
+  savedCards?: any[]
+): ParsedCreditCardBillCandidate | null;
 export function computeLoanPrincipalRemaining(loan: any, refDate?: Date): number;
 export function toMonthlyPremium(
   amount: number,

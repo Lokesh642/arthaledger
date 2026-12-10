@@ -87,6 +87,8 @@ export interface SavedCreditCardItem extends SyncMetaFields {
   bankName?: string;
   last4: string;
   creditLimit?: number;
+  othersUsageAmount?: number;
+  othersUsageName?: string;
   isActive?: boolean;
   notes?: string;
 }
@@ -213,6 +215,12 @@ export interface FriendLedgerItem extends SyncMetaFields {
 export interface GoalSubTask {
   id: string;
   title: string;
+  criteria?: 'currency' | 'poun' | 'grams' | 'count' | 'custom';
+  targetValue?: number;
+  targetUnit?: 'poun' | 'grams' | '₹' | 'units';
+  savedValue?: number;
+  savedUnit?: 'poun' | 'grams' | '₹' | 'units';
+  linkWealthGold?: boolean;
   targetAmount?: number;
   savedAmount?: number;
   targetQtyLabel?: string;

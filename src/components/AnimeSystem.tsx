@@ -184,40 +184,50 @@ export const GoalJourneyTrack: React.FC<{
   theme: AnimeThemeId;
   pct: number;
   category: string;
-}> = ({ theme, pct, category }) => {
+  compact?: boolean;
+}> = ({ theme, pct, category, compact = false }) => {
   const info = ANIME_THEMES.find((t) => t.id === theme) || ANIME_THEMES[0];
   const clamped = Math.min(100, Math.max(0, pct));
   const xPos = 22 + (clamped / 100) * 276;
 
   return (
-    <div className="goal-journey-box" style={{ ['--journey-accent' as string]: info.particleColor }}>
-      <div className="goal-journey-meta">
-        <span>{info.animeRef} Quest</span>
-        <strong className="tabular">{clamped.toFixed(0)}%</strong>
-      </div>
-      <svg viewBox="0 0 320 58" className="goal-journey-svg" aria-label={`${category} quest track`}>
+    <div
+      className={compact ? 'goal-journey-box compact' : 'goal-journey-box'}
+      style={{ ['--journey-accent' as string]: info.particleColor }}
+    >
+      {!compact && (
+        <div className="goal-journey-meta">
+          <span>{info.animeRef} Quest</span>
+          <strong className="tabular">{clamped.toFixed(1)}%</strong>
+        </div>
+      )}
+      <svg
+        viewBox={compact ? '0 0 320 38' : '0 0 320 58'}
+        className={compact ? 'goal-journey-svg compact' : 'goal-journey-svg'}
+        aria-label={`${category} quest track`}
+      >
         <defs>
-          <linearGradient id={`grad-${theme}`} x1="0%" y1="0%" x2="100%" y2="0%">
+          <linearGradient id={`grad-${theme}-${compact ? 'sm' : 'lg'}`} x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor={info.secondaryParticle} />
             <stop offset="100%" stopColor={info.particleColor} />
           </linearGradient>
         </defs>
         {/* Base trail */}
         <path
-          d="M22 30 Q 92 14, 160 30 T 298 30"
+          d={compact ? 'M22 22 L298 22' : 'M22 30 Q 92 14, 160 30 T 298 30'}
           fill="none"
           stroke="rgba(148,163,184,0.28)"
-          strokeWidth="4"
+          strokeWidth={compact ? '3.5' : '4'}
           strokeLinecap="round"
         />
         {/* Active progress */}
         <line
           x1="22"
-          y1="30"
+          y1={compact ? '22' : '30'}
           x2={xPos}
-          y2="30"
-          stroke={`url(#grad-${theme})`}
-          strokeWidth="4.5"
+          y2={compact ? '22' : '30'}
+          stroke={`url(#grad-${theme}-${compact ? 'sm' : 'lg'})`}
+          strokeWidth={compact ? '4' : '4.5'}
           strokeLinecap="round"
         />
         {/* Milestone nodes */}
@@ -225,31 +235,33 @@ export const GoalJourneyTrack: React.FC<{
           <g key={mx}>
             <circle
               cx={mx}
-              cy="30"
-              r={xPos >= mx ? 4.5 : 3.5}
+              cy={compact ? 22 : 30}
+              r={xPos >= mx ? (compact ? 3.5 : 4.5) : compact ? 2.5 : 3.5}
               fill={xPos >= mx ? info.particleColor : '#334155'}
               stroke="#0f172a"
-              strokeWidth="1.5"
+              strokeWidth="1.4"
             />
-            <text x={mx} y="50" textAnchor="middle" fontSize="8" fill="currentColor" opacity="0.72">
-              {info.milestones[idx]}
-            </text>
+            {!compact && (
+              <text x={mx} y="50" textAnchor="middle" fontSize="8" fill="currentColor" opacity="0.72">
+                {info.milestones[idx]}
+              </text>
+            )}
           </g>
         ))}
         {/* Moving Anime Sticker */}
-        <g transform={`translate(${xPos}, 16)`}>
-          <circle cx="0" cy="0" r="10.5" fill={info.particleColor} opacity="0.24" />
-          <circle cx="0" cy="0" r="7.5" fill="#0f172a" stroke={info.particleColor} strokeWidth="1.8" />
+        <g transform={`translate(${xPos}, ${compact ? 11 : 16})`}>
+          <circle cx="0" cy="0" r={compact ? 8 : 10.5} fill={info.particleColor} opacity="0.24" />
+          <circle cx="0" cy="0" r={compact ? 5.8 : 7.5} fill="#0f172a" stroke={info.particleColor} strokeWidth="1.6" />
           {theme === 'onepiece' ? (
-            <path d="M-4 2 L0 -4 L4 2 Z" fill={info.particleColor} />
+            <path d="M-3.5 1.5 L0 -3.5 L3.5 1.5 Z" fill={info.particleColor} />
           ) : theme === 'naruto' ? (
-            <path d="M-3 1 C-1 -4, 3 -3, 3 1 C3 3, -1 3, -1 0" fill="none" stroke={info.particleColor} strokeWidth="1.6" />
+            <path d="M-2.5 1 C-1 -3.5, 2.5 -2.5, 2.5 1 C2.5 2.5, -1 2.5, -1 0" fill="none" stroke={info.particleColor} strokeWidth="1.5" />
           ) : theme === 'aot' ? (
-            <path d="M-4 -2 L0 3 L4 -2" fill="none" stroke={info.particleColor} strokeWidth="1.8" strokeLinecap="round" />
+            <path d="M-3.5 -1.5 L0 2.5 L3.5 -1.5" fill="none" stroke={info.particleColor} strokeWidth="1.6" strokeLinecap="round" />
           ) : theme === 'deathnote' ? (
-            <circle cx="0" cy="0" r="3" fill={info.particleColor} />
+            <circle cx="0" cy="0" r="2.5" fill={info.particleColor} />
           ) : (
-            <path d="M-4 2 L0 -3 L4 2 Z" fill={info.particleColor} />
+            <path d="M-3.5 1.5 L0 -2.8 L3.5 1.5 Z" fill={info.particleColor} />
           )}
         </g>
       </svg>

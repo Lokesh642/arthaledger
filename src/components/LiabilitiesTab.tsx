@@ -19,6 +19,7 @@ import {
   computeLoanPrincipalRemaining,
   computeRemainingMonths,
   formatINR,
+  formatMonthLabel,
   toMonthlyPremium,
 } from '../../shared/financeEngine';
 import { scanGmailCreditCardStatements } from '../services/gmailReceiptSync';
@@ -63,6 +64,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
       friendCoveredAmount: string;
       friendName: string;
       minimumDue: string;
+      amountInPdf?: boolean;
       billingMonth: string;
       dueDate: string;
       subject: string;
@@ -92,22 +94,30 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
       }
       const mapped = found.map((c) => {
         const matchedCard =
+          (c.matchedSavedCardId ? savedCards.find((sc) => sc.id === c.matchedSavedCardId) : undefined) ||
           savedCards.find((sc) => c.cardLast4 && sc.last4 === c.cardLast4) ||
           savedCards.find(
             (sc) =>
               sc.cardName &&
               c.cardHint.toLowerCase().includes(sc.cardName.toLowerCase().split(' ')[0])
           );
+        const defaultOthers =
+          matchedCard?.othersUsageAmount && matchedCard.othersUsageAmount > 0
+            ? String(matchedCard.othersUsageAmount)
+            : matchedCard?.isActive === false && c.statementAmount > 0
+            ? String(c.statementAmount)
+            : '0';
         return {
           selected: true,
           sourceMessageId: c.sourceMessageId,
           savedCardId: matchedCard?.id || '',
           cardName: matchedCard?.cardName || c.cardHint,
           cardLast4: matchedCard?.last4 || c.cardLast4 || '',
-          statementAmount: String(c.statementAmount),
-          friendCoveredAmount: matchedCard?.isActive === false ? String(c.statementAmount) : '0',
-          friendName: '',
-          minimumDue: String(c.minimumDue),
+          statementAmount: c.statementAmount > 0 ? String(c.statementAmount) : '',
+          friendCoveredAmount: defaultOthers,
+          friendName: matchedCard?.othersUsageName || '',
+          minimumDue: c.minimumDue > 0 ? String(c.minimumDue) : '0',
+          amountInPdf: c.amountInPdf,
           billingMonth: c.billingMonth,
           dueDate: c.dueDate,
           subject: c.subject,
@@ -305,6 +315,11 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                       <div className="muted-xs">
                         {card.bankName ? `${card.bankName} · ` : ''}
                         {card.creditLimit ? `Limit ${formatINR(card.creditLimit)} · ` : ''}
+                        {card.othersUsageAmount && card.othersUsageAmount > 0
+                          ? `Others using ${formatINR(card.othersUsageAmount)}${
+                              card.othersUsageName ? ` (${card.othersUsageName})` : ''
+                            } · `
+                          : ''}
                         <span className={card.isActive === false ? 'text-amber' : 'text-emerald'}>
                           {card.isActive === false ? 'Unused / Friend Usage' : 'Active'}
                         </span>
@@ -899,8 +914,15 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                             setCcDrafts(next);
                           }}
                         />
-                        <strong>{d.subject || d.cardName}</strong>
+                        <strong>
+                          {d.subject || d.cardName} ({formatMonthLabel(d.billingMonth)})
+                        </strong>
                       </label>
+                      {d.amountInPdf && (
+                        <div className="muted-xs text-amber" style={{ marginBottom: 6 }}>
+                          Amount is inside password-protected PDF statement — enter exact Total Due below.
+                        </div>
+                      )}
                       {savedCards.length > 0 && (
                         <label>
                           Assign to Saved Card
@@ -915,7 +937,12 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                                 cardName: picked ? picked.cardName : d.cardName,
                                 cardLast4: picked ? picked.last4 : d.cardLast4,
                                 friendCoveredAmount:
-                                  picked?.isActive === false ? d.statementAmount : d.friendCoveredAmount,
+                                  picked?.othersUsageAmount && picked.othersUsageAmount > 0
+                                    ? String(picked.othersUsageAmount)
+                                    : picked?.isActive === false
+                                    ? d.statementAmount
+                                    : d.friendCoveredAmount,
+                                friendName: picked?.othersUsageName || d.friendName,
                               };
                               setCcDrafts(next);
                             }}
