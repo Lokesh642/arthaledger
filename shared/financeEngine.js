@@ -1052,6 +1052,23 @@ export function computeEndowmentWealthSummary(premiums = [], refDate = new Date(
   return { endowmentAccruedValue, endowmentProjectedPayout, policies };
 }
 
+export const GRAMS_PER_POUN = 8;
+export const TROY_OZ_TO_GRAMS = 31.1034768;
+export const METAL_PURITY_FACTORS = {
+  '24K': 1,
+  '22K': 22 / 24,
+  '18K': 18 / 24,
+  '14K': 14 / 24,
+  '999': 1,
+  '925': 0.925,
+  '950': 0.95,
+  custom: 1,
+};
+
+export function computeMetalPurityFactor(purity) {
+  return METAL_PURITY_FACTORS[purity] ?? 1;
+}
+
 export function computeGoalsSummary(goals = []) {
   const active = (goals || []).filter((g) => !g?.deletedAt);
   let activeCount = 0;
@@ -1208,6 +1225,25 @@ export function computeFinancialReport(ledger, options = {}) {
   const totalSavingsBalance = totalLiquidSavings + totalLockedSavings;
 
   const endowmentSummary = computeEndowmentWealthSummary(premiums, nowRef);
+
+  let goldTotalGrams = 0;
+  let silverTotalGrams = 0;
+  let platinumTotalGrams = 0;
+  for (const inv of investments) {
+    const grams = Math.max(0, Number(inv.metalGrams) || 0);
+    if (grams <= 0) continue;
+    if (inv.metalType === 'gold' || (!inv.metalType && inv.category === 'Gold / SGB')) {
+      goldTotalGrams += grams;
+    } else if (inv.metalType === 'silver') {
+      silverTotalGrams += grams;
+    } else if (inv.metalType === 'platinum') {
+      platinumTotalGrams += grams;
+    }
+  }
+  goldTotalGrams = Number(goldTotalGrams.toFixed(4));
+  const goldTotalPoun = Number((goldTotalGrams / GRAMS_PER_POUN).toFixed(4));
+  silverTotalGrams = Number(silverTotalGrams.toFixed(4));
+  platinumTotalGrams = Number(platinumTotalGrams.toFixed(4));
 
   const totalInvested = investments.reduce(
     (s, inv) => s + Math.max(0, Number(inv.investedAmount) || 0),
@@ -1466,6 +1502,10 @@ export function computeFinancialReport(ledger, options = {}) {
       endowmentAccruedValue: endowmentSummary.endowmentAccruedValue,
       endowmentProjectedPayout: endowmentSummary.endowmentProjectedPayout,
       endowmentPolicies: endowmentSummary.policies,
+      goldTotalGrams,
+      goldTotalPoun,
+      silverTotalGrams,
+      platinumTotalGrams,
       portfolioGain,
       portfolioGainPct,
       totalMonthlySip,

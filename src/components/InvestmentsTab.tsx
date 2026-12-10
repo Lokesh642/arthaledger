@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
-import { Flag, Pencil, PiggyBank, Plus, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
-import { formatINR } from '../../shared/financeEngine';
+import React, { useEffect, useState } from 'react';
+import { Flag, Pencil, PiggyBank, Plus, RefreshCw, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
+import { GRAMS_PER_POUN, formatINR } from '../../shared/financeEngine';
+import {
+  fetchLiveMetalRates,
+  getCachedMetalRates,
+  getMetalRatePerGram,
+  type LiveMetalRates,
+} from '../services/metalPriceSync';
 import type {
   AnimeThemeId,
   CollectionName,
@@ -34,6 +40,7 @@ const ALLOC_COLORS: Record<string, string> = {
   'FD / RD': '#0ea5e9',
   'PPF / EPF / NPS': '#14b8a6',
   'Gold / SGB': '#f59e0b',
+  'Silver & Other Metals': '#94a3b8',
   'Endowment / Insurance': '#ec4899',
   Other: '#64748b',
 };
@@ -87,7 +94,24 @@ export const InvestmentsTab: React.FC<Props> = ({
     currentValue: '',
     monthlySip: '',
     expectedAnnualReturn: '12',
+    metalType: 'gold' as NonNullable<InvestmentItem['metalType']>,
+    metalPurity: '24K' as NonNullable<InvestmentItem['metalPurity']>,
+    metalGrams: '',
+    buyPricePerGram: '',
+    useLiveMetalPrice: true,
   });
+
+  const [liveRates, setLiveRates] = useState<LiveMetalRates | null>(() => getCachedMetalRates());
+  const [ratesBusy, setRatesBusy] = useState(false);
+  const [ratesError, setRatesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchLiveMetalRates(false)
+      .then((r) => setLiveRates(r))
+      .catch(() => {
+        // silent background fallback to cached rates
+      });
+  }, []);
 
   const [goalForm, setGoalForm] = useState({
     title: '',
@@ -124,6 +148,18 @@ export const InvestmentsTab: React.FC<Props> = ({
   };
 
   const openInvestmentModal = (editItem?: InvestmentItem) => {
+    const inferredType =
+      editItem?.metalType ||
+      (editItem?.category === 'Silver & Other Metals' ? 'silver' : 'gold');
+    const inferredPurity =
+      editItem?.metalPurity || (inferredType === 'silver' ? '999' : '24K');
+    const grams = editItem?.metalGrams ? String(editItem.metalGrams) : '';
+    const buyPerG =
+      editItem?.buyPricePerGram !== undefined
+        ? String(editItem.buyPricePerGram)
+        : editItem?.metalGrams && editItem.metalGrams > 0 && editItem.investedAmount > 0
+        ? (editItem.investedAmount / editItem.metalGrams).toFixed(2)
+        : '';
     setInvForm({
       name: editItem?.name || '',
       category: editItem?.category || 'Mutual Funds / SIP',
@@ -131,6 +167,11 @@ export const InvestmentsTab: React.FC<Props> = ({
       currentValue: editItem ? String(editItem.currentValue) : '',
       monthlySip: editItem ? String(editItem.monthlySip) : '',
       expectedAnnualReturn: editItem ? String(editItem.expectedAnnualReturn) : '12',
+      metalType: inferredType,
+      metalPurity: inferredPurity,
+      metalGrams: grams,
+      buyPricePerGram: buyPerG,
+      useLiveMetalPrice: editItem ? editItem.useLiveMetalPrice !== false : true,
     });
     setModal({ kind: 'investment', editItem });
   };
@@ -185,15 +226,73 @@ export const InvestmentsTab: React.FC<Props> = ({
     setModal(null);
   };
 
+  const isMetalCategory = (cat: InvestmentItem['category']) =>
+    cat === 'Gold / SGB' || cat === 'Silver & Other Metals';
+
+  const handleRefreshMetalPrices = async () => {
+    try {
+      setRatesBusy(true);
+      setRatesError(null);
+      const fresh = await fetchLiveMetalRates(true);
+      setLiveRates(fresh);
+      for (const inv of activeInvestments) {
+        if (
+          inv.useLiveMetalPrice !== false &&
+          inv.metalGrams &&
+          inv.metalGrams > 0 &&
+          (inv.metalType || isMetalCategory(inv.category))
+        ) {
+          const mType = inv.metalType || (inv.category === 'Silver & Other Metals' ? 'silver' : 'gold');
+          const mPurity = inv.metalPurity || (mType === 'silver' ? '999' : '24K');
+          const rate = getMetalRatePerGram(fresh, mType, mPurity);
+          if (rate > 0) {
+            await onUpdate<InvestmentItem>('investments', inv.id, {
+              liveRatePerGram: rate,
+              currentValue: Number((inv.metalGrams * rate).toFixed(2)),
+            });
+          }
+        }
+      }
+    } catch (err) {
+      setRatesError(err instanceof Error ? err.message : 'Failed to fetch live metal prices');
+    } finally {
+      setRatesBusy(false);
+    }
+  };
+
   const handleSaveInvestment = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isMetal = isMetalCategory(invForm.category);
+    const grams = isMetal ? Math.max(0, Number(invForm.metalGrams) || 0) : 0;
+    const livePerG = isMetal
+      ? getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity)
+      : 0;
+    const buyPerG = isMetal
+      ? Number(invForm.buyPricePerGram) ||
+        (grams > 0 ? Number(((Number(invForm.investedAmount) || 0) / grams).toFixed(2)) : 0)
+      : undefined;
+    const investedAmt =
+      isMetal && grams > 0 && buyPerG && !invForm.investedAmount
+        ? Number((grams * buyPerG).toFixed(2))
+        : Number(invForm.investedAmount) || 0;
+    const computedCurrent =
+      isMetal && invForm.useLiveMetalPrice && grams > 0 && livePerG > 0
+        ? Number((grams * livePerG).toFixed(2))
+        : Number(invForm.currentValue) || 0;
+
     const payload: Omit<InvestmentItem, 'id'> = {
       name: invForm.name.trim(),
       category: invForm.category,
-      investedAmount: Number(invForm.investedAmount) || 0,
-      currentValue: Number(invForm.currentValue) || 0,
+      investedAmount: investedAmt,
+      currentValue: computedCurrent,
       monthlySip: Number(invForm.monthlySip) || 0,
       expectedAnnualReturn: Number(invForm.expectedAnnualReturn) || 0,
+      metalType: isMetal ? invForm.metalType : undefined,
+      metalPurity: isMetal ? invForm.metalPurity : undefined,
+      metalGrams: isMetal && grams > 0 ? Number(grams.toFixed(4)) : undefined,
+      buyPricePerGram: isMetal ? buyPerG : undefined,
+      useLiveMetalPrice: isMetal ? invForm.useLiveMetalPrice : undefined,
+      liveRatePerGram: isMetal && livePerG > 0 ? livePerG : undefined,
     };
     if (modal?.kind === 'investment' && modal.editItem) {
       await onUpdate('investments', modal.editItem.id, payload);
@@ -609,6 +708,14 @@ export const InvestmentsTab: React.FC<Props> = ({
                       ))}
                     </div>
                   )}
+                  {(goal.category === 'Wedding & Gold' ||
+                    goal.subTasks?.some((t) => /gold|poun|gram/i.test(`${t.title} ${t.targetQtyLabel || ''}`))) &&
+                    savingsAndInvestments.goldTotalGrams > 0 && (
+                      <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
+                        Wealth Gold Reserve: {savingsAndInvestments.goldTotalGrams.toFixed(4)} g (
+                        {savingsAndInvestments.goldTotalPoun.toFixed(3)} poun · 1 poun = 8g)
+                      </div>
+                    )}
                   {goal.notes && <div className="muted-xs">{goal.notes}</div>}
                 </div>
               );
@@ -617,23 +724,53 @@ export const InvestmentsTab: React.FC<Props> = ({
         )}
       </section>
 
-      {/* Investments Portfolio */}
+      {/* Investments & Precious Metals Portfolio */}
       <section className="card">
         <div className="card-header">
           <div className="title-with-icon">
             <TrendingUp size={18} className="icon-indigo" />
             <div>
-              <h3>Investments &amp; SIP Portfolio</h3>
+              <h3>Investments, Gold &amp; Precious Metals</h3>
               <p className="muted-sm">
                 Invested {formatINR(savingsAndInvestments.totalInvested)} → Current{' '}
                 <strong>{formatINR(savingsAndInvestments.totalPortfolioValue)}</strong>
+                {savingsAndInvestments.goldTotalGrams > 0
+                  ? ` · Gold: ${savingsAndInvestments.goldTotalGrams.toFixed(4)} g (${savingsAndInvestments.goldTotalPoun.toFixed(3)} poun)`
+                  : ''}
+                {savingsAndInvestments.silverTotalGrams > 0
+                  ? ` · Silver: ${savingsAndInvestments.silverTotalGrams.toFixed(4)} g`
+                  : ''}
               </p>
             </div>
           </div>
-          <button className="btn-primary-sm" onClick={() => openInvestmentModal()}>
-            <Plus size={14} /> Add Investment
-          </button>
+          <div className="add-btn-group">
+            <button
+              type="button"
+              className="btn-outline-sm"
+              disabled={ratesBusy}
+              onClick={handleRefreshMetalPrices}
+            >
+              <RefreshCw size={13} className={ratesBusy ? 'spin' : ''} /> Sync Live Metal Rates
+            </button>
+            <button className="btn-primary-sm" onClick={() => openInvestmentModal()}>
+              <Plus size={14} /> Add Investment / Metal
+            </button>
+          </div>
         </div>
+
+        {liveRates && (
+          <div className="pill-neutral tabular" style={{ marginBottom: 10 }}>
+            Live Online Rates ({liveRates.date}): 24K Gold ₹{liveRates.gold24kPerGram}/g · 22K Gold ₹
+            {getMetalRatePerGram(liveRates, 'gold', '22K')}/g · Silver 999 ₹
+            {liveRates.silver999PerGram}/g
+            {liveRates.platinum999PerGram > 0 ? ` · Platinum ₹${liveRates.platinum999PerGram}/g` : ''}
+          </div>
+        )}
+        {ratesError && (
+          <div className="inline-alert warning" style={{ marginBottom: 10 }}>
+            <span>{ratesError}</span>
+          </div>
+        )}
 
         {activeInvestments.length === 0 ? (
           <p className="empty-state">No investments added yet.</p>
@@ -655,11 +792,24 @@ export const InvestmentsTab: React.FC<Props> = ({
                 {activeInvestments.map((inv) => {
                   const pnl = inv.currentValue - inv.investedAmount;
                   const pnlPct = inv.investedAmount > 0 ? (pnl / inv.investedAmount) * 100 : 0;
+                  const hasGrams = Boolean(inv.metalGrams && inv.metalGrams > 0);
+                  const isGoldMetal =
+                    inv.metalType === 'gold' || (!inv.metalType && inv.category === 'Gold / SGB');
                   return (
                     <tr key={inv.id}>
                       <td data-label="Asset">
                         <strong>{inv.name}</strong>
-                        <div className="muted-xs">Est. {inv.expectedAnnualReturn}% p.a.</div>
+                        <div className="muted-xs">
+                          {hasGrams
+                            ? `${Number(inv.metalGrams).toFixed(4)} g${
+                                isGoldMetal
+                                  ? ` (${(Number(inv.metalGrams) / GRAMS_PER_POUN).toFixed(3)} poun)`
+                                  : ''
+                              } · ${inv.metalPurity || '24K'}${
+                                inv.buyPricePerGram ? ` · Buy ₹${inv.buyPricePerGram}/g` : ''
+                              }${inv.liveRatePerGram ? ` · Live ₹${inv.liveRatePerGram}/g` : ''}`
+                            : `Est. ${inv.expectedAnnualReturn}% p.a.`}
+                        </div>
                       </td>
                       <td data-label="Category">
                         <span className="pill-neutral">{inv.category}</span>
@@ -888,13 +1038,13 @@ export const InvestmentsTab: React.FC<Props> = ({
 
             {modal.kind === 'investment' && (
               <form onSubmit={handleSaveInvestment} className="modal-form">
-                <h3>{modal.editItem ? 'Edit Investment' : 'Add Investment'}</h3>
+                <h3>{modal.editItem ? 'Edit Investment / Metal' : 'Add Investment / Metal'}</h3>
                 <div className="form-row-2">
                   <label>
-                    Asset / Fund Name
+                    Asset / Metal Name
                     <input
                       required
-                      placeholder="e.g., Nifty Next 50 / HDFC FD"
+                      placeholder="e.g., Digital Gold 24K / Marriage Gold / Nifty 50"
                       value={invForm.name}
                       onChange={(e) => setInvForm({ ...invForm, name: e.target.value })}
                     />
@@ -903,25 +1053,181 @@ export const InvestmentsTab: React.FC<Props> = ({
                     Category
                     <select
                       value={invForm.category}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextCat = e.target.value as InvestmentItem['category'];
+                        const nextMetal = nextCat === 'Silver & Other Metals' ? 'silver' : 'gold';
+                        const nextPurity = nextMetal === 'silver' ? '999' : '24K';
                         setInvForm({
                           ...invForm,
-                          category: e.target.value as InvestmentItem['category'],
-                        })
-                      }
+                          category: nextCat,
+                          metalType: nextMetal,
+                          metalPurity: nextPurity,
+                        });
+                      }}
                     >
                       <option value="Mutual Funds / SIP">Mutual Funds / SIP</option>
                       <option value="Stocks / Equity">Stocks / Equity</option>
                       <option value="FD / RD">FD / RD</option>
                       <option value="PPF / EPF / NPS">PPF / EPF / NPS</option>
-                      <option value="Gold / SGB">Gold / SGB</option>
+                      <option value="Gold / SGB">Gold / Digital Gold / SGB</option>
+                      <option value="Silver & Other Metals">Silver &amp; Other Metals</option>
                       <option value="Other">Other</option>
                     </select>
                   </label>
                 </div>
+
+                {isMetalCategory(invForm.category) && (
+                  <>
+                    <div className="form-row-3">
+                      <label>
+                        Metal Type
+                        <select
+                          value={invForm.metalType}
+                          onChange={(e) => {
+                            const mt = e.target.value as NonNullable<InvestmentItem['metalType']>;
+                            const defaultPur =
+                              mt === 'gold' ? '24K' : mt === 'silver' ? '999' : mt === 'platinum' ? '999' : 'custom';
+                            setInvForm({
+                              ...invForm,
+                              metalType: mt,
+                              metalPurity: defaultPur,
+                            });
+                          }}
+                        >
+                          <option value="gold">Gold</option>
+                          <option value="silver">Silver</option>
+                          <option value="platinum">Platinum</option>
+                          <option value="other">Other Metal</option>
+                        </select>
+                      </label>
+                      <label>
+                        Quality / Purity
+                        <select
+                          value={invForm.metalPurity}
+                          onChange={(e) =>
+                            setInvForm({
+                              ...invForm,
+                              metalPurity: e.target.value as NonNullable<InvestmentItem['metalPurity']>,
+                            })
+                          }
+                        >
+                          {invForm.metalType === 'gold' && (
+                            <>
+                              <option value="24K">24K (99.9% Pure)</option>
+                              <option value="22K">22K (91.6% Jewellery)</option>
+                              <option value="18K">18K (75%)</option>
+                              <option value="14K">14K (58.3%)</option>
+                            </>
+                          )}
+                          {invForm.metalType === 'silver' && (
+                            <>
+                              <option value="999">999 Fine Silver</option>
+                              <option value="925">925 Sterling Silver</option>
+                            </>
+                          )}
+                          {invForm.metalType === 'platinum' && (
+                            <>
+                              <option value="999">999 Pure Platinum</option>
+                              <option value="950">950 Platinum</option>
+                            </>
+                          )}
+                          <option value="custom">Custom / Other</option>
+                        </select>
+                      </label>
+                      <label>
+                        Weight (Grams, 4 dec.)
+                        <input
+                          type="number"
+                          step="0.0001"
+                          inputMode="decimal"
+                          min="0"
+                          placeholder="e.g., 0.4000"
+                          value={invForm.metalGrams}
+                          onChange={(e) => {
+                            const gStr = e.target.value;
+                            const g = Number(gStr) || 0;
+                            const bpg = Number(invForm.buyPricePerGram) || 0;
+                            const liveG = getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity);
+                            setInvForm({
+                              ...invForm,
+                              metalGrams: gStr,
+                              investedAmount:
+                                bpg > 0 && g > 0 ? (g * bpg).toFixed(2) : invForm.investedAmount,
+                              currentValue:
+                                invForm.useLiveMetalPrice && liveG > 0 && g > 0
+                                  ? (g * liveG).toFixed(2)
+                                  : invForm.currentValue,
+                            });
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div className="form-row-2">
+                      <label>
+                        Buy Price / Gram (₹)
+                        <input
+                          type="number"
+                          step="0.01"
+                          inputMode="decimal"
+                          min="0"
+                          placeholder="Optional (auto-fills total buy ₹)"
+                          value={invForm.buyPricePerGram}
+                          onChange={(e) => {
+                            const bpgStr = e.target.value;
+                            const bpg = Number(bpgStr) || 0;
+                            const g = Number(invForm.metalGrams) || 0;
+                            setInvForm({
+                              ...invForm,
+                              buyPricePerGram: bpgStr,
+                              investedAmount:
+                                bpg > 0 && g > 0 ? (g * bpg).toFixed(2) : invForm.investedAmount,
+                            });
+                          }}
+                        />
+                      </label>
+                      <label className="checkbox-row" style={{ alignSelf: 'end', paddingBottom: 8 }}>
+                        <input
+                          type="checkbox"
+                          checked={invForm.useLiveMetalPrice}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            const g = Number(invForm.metalGrams) || 0;
+                            const liveG = getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity);
+                            setInvForm({
+                              ...invForm,
+                              useLiveMetalPrice: checked,
+                              currentValue:
+                                checked && g > 0 && liveG > 0
+                                  ? (g * liveG).toFixed(2)
+                                  : invForm.currentValue,
+                            });
+                          }}
+                        />
+                        <span>Use live online price for P&amp;L</span>
+                      </label>
+                    </div>
+                    {Number(invForm.metalGrams) > 0 && (
+                      <div className="pill-good tabular" style={{ alignSelf: 'flex-start' }}>
+                        {invForm.metalType === 'gold'
+                          ? `${Number(invForm.metalGrams).toFixed(4)} g = ${(
+                              Number(invForm.metalGrams) / GRAMS_PER_POUN
+                            ).toFixed(4)} poun · `
+                          : ''}
+                        Live {invForm.metalPurity}:{' '}
+                        {getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity) > 0
+                          ? `₹${getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity)}/g → Est. ₹${(
+                              Number(invForm.metalGrams) *
+                              getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity)
+                            ).toFixed(2)}`
+                          : 'Click Sync Live Metal Rates after saving'}
+                      </div>
+                    )}
+                  </>
+                )}
+
                 <div className="form-row-2">
                   <label>
-                    Invested Amount (₹)
+                    {isMetalCategory(invForm.category) ? 'Total Buy Price (₹)' : 'Invested Amount (₹)'}
                     <input
                       required
                       type="number"
@@ -929,18 +1235,40 @@ export const InvestmentsTab: React.FC<Props> = ({
                       inputMode="decimal"
                       min="0"
                       value={invForm.investedAmount}
-                      onChange={(e) => setInvForm({ ...invForm, investedAmount: e.target.value })}
+                      onChange={(e) => {
+                        const invStr = e.target.value;
+                        const g = Number(invForm.metalGrams) || 0;
+                        const tot = Number(invStr) || 0;
+                        setInvForm({
+                          ...invForm,
+                          investedAmount: invStr,
+                          buyPricePerGram:
+                            isMetalCategory(invForm.category) && g > 0 && tot > 0
+                              ? (tot / g).toFixed(2)
+                              : invForm.buyPricePerGram,
+                        });
+                      }}
                     />
                   </label>
                   <label>
                     Current Value (₹)
                     <input
-                      required
+                      required={!(isMetalCategory(invForm.category) && invForm.useLiveMetalPrice)}
                       type="number"
                       step="0.01"
                       inputMode="decimal"
                       min="0"
-                      value={invForm.currentValue}
+                      value={
+                        isMetalCategory(invForm.category) &&
+                        invForm.useLiveMetalPrice &&
+                        Number(invForm.metalGrams) > 0 &&
+                        getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity) > 0
+                          ? (
+                              Number(invForm.metalGrams) *
+                              getMetalRatePerGram(liveRates, invForm.metalType, invForm.metalPurity)
+                            ).toFixed(2)
+                          : invForm.currentValue
+                      }
                       onChange={(e) => setInvForm({ ...invForm, currentValue: e.target.value })}
                     />
                   </label>

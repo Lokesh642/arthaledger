@@ -14,12 +14,14 @@ import {
   computeAccountLiquidBreakdown,
   computeEndowmentWealthSummary,
   computeGoalsSummary,
+  computeMetalPurityFactor,
   computeMonthlyTrends,
   computeOtherExpensesSummary,
   computeRemainingMonths,
   computeUpcomingDueDates,
   deduplicateImportedTransactions,
   formatMonthLabel,
+  GRAMS_PER_POUN,
   mergeLedgers,
   parseGmailCreditCardBill,
   parseGmailReceiptMessage,
@@ -632,6 +634,51 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(friendReport.liabilities.netMonthlyLiabilities, 0);
     assert.equal(friendReport.goals.activeCount, 1);
     assert.equal(friendReport.goals.subTasksDone, 1);
+
+    // 4. Precious metals 4-decimal gram + poun conversion + purity factors
+    assert.equal(GRAMS_PER_POUN, 8);
+    assert.ok(Math.abs(computeMetalPurityFactor('22K') - 22 / 24) < 0.0001);
+    const metalReport = computeFinancialReport({
+      profile: { monthlySalary: 100000, monthlyIncome: 100000, targetEmergencyMonths: 6 },
+      loans: [],
+      productEmis: [],
+      creditCardBills: [],
+      rents: [],
+      premiums: [],
+      savingsAccounts: [],
+      investments: [
+        {
+          id: 'g-1',
+          name: 'Digital Gold 24K',
+          category: 'Gold / SGB',
+          metalType: 'gold',
+          metalPurity: '24K',
+          metalGrams: 0.4,
+          buyPricePerGram: 7800,
+          investedAmount: 3120,
+          currentValue: 3400,
+          monthlySip: 0,
+          expectedAnnualReturn: 10,
+        },
+        {
+          id: 's-1',
+          name: 'Silver 999 Bar',
+          category: 'Silver & Other Metals',
+          metalType: 'silver',
+          metalPurity: '999',
+          metalGrams: 125.125,
+          buyPricePerGram: 92,
+          investedAmount: 11511.5,
+          currentValue: 12000,
+          monthlySip: 0,
+          expectedAnnualReturn: 8,
+        },
+      ],
+      quickCommerceOrders: [],
+    });
+    assert.equal(metalReport.savingsAndInvestments.goldTotalGrams, 0.4);
+    assert.equal(metalReport.savingsAndInvestments.goldTotalPoun, 0.05);
+    assert.equal(metalReport.savingsAndInvestments.silverTotalGrams, 125.125);
   });
 });
 

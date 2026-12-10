@@ -264,6 +264,10 @@ export interface FinancialReport {
     endowmentAccruedValue: number;
     endowmentProjectedPayout: number;
     endowmentPolicies: EndowmentPolicySummary[];
+    goldTotalGrams: number;
+    goldTotalPoun: number;
+    silverTotalGrams: number;
+    platinumTotalGrams: number;
     portfolioGain: number;
     portfolioGainPct: number;
     totalMonthlySip: number;
@@ -331,6 +335,10 @@ export function computeEndowmentWealthSummary(
   endowmentProjectedPayout: number;
   policies: EndowmentPolicySummary[];
 };
+export const GRAMS_PER_POUN: number;
+export const TROY_OZ_TO_GRAMS: number;
+export const METAL_PURITY_FACTORS: Record<string, number>;
+export function computeMetalPurityFactor(purity?: string): number;
 export function computeGoalsSummary(goals: any[]): GoalsSummary;
 export function parseGmailCreditCardBill(email: {
   id: string;

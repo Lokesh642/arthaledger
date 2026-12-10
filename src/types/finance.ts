@@ -140,11 +140,18 @@ export interface InvestmentItem extends SyncMetaFields {
     | 'FD / RD'
     | 'PPF / EPF / NPS'
     | 'Gold / SGB'
+    | 'Silver & Other Metals'
     | 'Other';
   investedAmount: number;
   currentValue: number;
   monthlySip: number;
   expectedAnnualReturn: number;
+  metalType?: 'gold' | 'silver' | 'platinum' | 'other';
+  metalPurity?: '24K' | '22K' | '18K' | '14K' | '999' | '925' | '950' | 'custom';
+  metalGrams?: number;
+  buyPricePerGram?: number;
+  useLiveMetalPrice?: boolean;
+  liveRatePerGram?: number;
 }
 
 export interface QuickCommerceOrderItem extends SyncMetaFields {
