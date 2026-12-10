@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import {
   computeCreditUtilization,
+  computeDebtPayoffComparison,
   computeDeduplication,
   computeFinancialReport,
   computeFriendLedgerSummary,
@@ -726,6 +727,128 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(pdfOnlyStmt.statementAmount, 0);
     assert.equal(pdfOnlyStmt.amountInPdf, true);
     assert.equal(pdfOnlyStmt.matchedSavedCardId, 'sc-2');
+  });
+
+  it('computes Avalanche vs Snowball debt payoff, staged relief milestones, true runway, goal collisions & next actions', () => {
+    const comp = computeDebtPayoffComparison(
+      [
+        {
+          id: 'l-high',
+          name: 'AlmaBetter DS',
+          kind: 'Loan',
+          principal: 58000,
+          interestRate: 22.1,
+          monthlyEmi: 7083,
+          remainingMonths: 9,
+        },
+        {
+          id: 'l-med',
+          name: 'HDFC Personal',
+          kind: 'Loan',
+          principal: 375000,
+          interestRate: 10.9,
+          monthlyEmi: 10577,
+          remainingMonths: 43,
+        },
+        {
+          id: 'e-short',
+          name: 'Phone EMI',
+          kind: 'Gadget EMI',
+          principal: 12000,
+          interestRate: 0,
+          monthlyEmi: 3000,
+          remainingMonths: 4,
+        },
+      ],
+      3000,
+      new Date('2026-12-10T00:00:00Z')
+    );
+
+    assert.equal(comp.activeCount, 3);
+    assert.ok(comp.weightedAvgInterestRate > 11 && comp.weightedAvgInterestRate < 14);
+    assert.ok(comp.monthlyInterestBurn > 4000);
+    assert.equal(comp.regular.milestones.length, 3);
+    assert.equal(comp.regular.milestones[0].freedThisStage, 3000);
+    assert.ok(comp.avalanche.months < comp.regular.months);
+    assert.ok(comp.avalanche.interestSaved > 0);
+    assert.equal(comp.snowball.payoffOrder[0].id, 'e-short');
+
+    const report = computeFinancialReport(
+      {
+        profile: {
+          userName: 'Loki',
+          monthlySalary: 60000,
+          monthlyIncome: 60000,
+          liquidSavings: 0,
+          targetEmergencyMonths: 6,
+        },
+        loans: [
+          {
+            id: 'l-high',
+            name: 'AlmaBetter DS',
+            loanType: 'Education',
+            principalRemaining: 58000,
+            useManualPrincipal: true,
+            interestRate: 22.1,
+            monthlyEmi: 7083,
+            remainingMonths: 9,
+          },
+        ],
+        productEmis: [],
+        creditCardBills: [],
+        rents: [{ id: 'r1', label: 'PG', monthlyAmount: 8000, dueDay: 5 }],
+        premiums: [],
+        savingsAccounts: [
+          {
+            id: 'sa-hy',
+            accountName: 'Stable App',
+            bucketType: 'High-Yield App',
+            balance: 100000,
+            instantWithdrawPct: 90,
+            interestRate: 7,
+            interestCreditFreq: 'daily',
+          },
+          {
+            id: 'sa-pf',
+            accountName: 'EPFO',
+            bucketType: 'PF Account',
+            balance: 100000,
+            pfMaxWithdrawPct: 75,
+            pfWithdrawFrequency: 'once_yearly',
+            pfLastWithdrawalDate: '2026-11-01',
+          },
+        ],
+        investments: [],
+        goals: [
+          {
+            id: 'g-dental',
+            title: 'Dental Treatment',
+            category: 'Health & Dental',
+            targetAmount: 250000,
+            savedAmount: 10000,
+            targetDate: '2027-03',
+            status: 'active',
+            subTasks: [],
+          },
+        ],
+        quickCommerceOrders: [],
+        otherExpenses: [
+          { id: 'ox1', title: 'Fuel', category: 'Fuel', amount: 3000, date: '2026-12-05' },
+        ],
+      },
+      { month: '2026-12' }
+    );
+
+    assert.equal(report.savingsAndInvestments.totalLiquidSavings, 90000);
+    assert.equal(report.savingsAndInvestments.pfLockedTotal, 100000);
+    assert.equal(report.savingsAndInvestments.holdLockedTotal, 10000);
+    assert.ok(report.savingsAndInvestments.earliestUnlockDate);
+    assert.equal(report.cashflow.essentialLivingBaseline, 3000);
+    assert.ok(report.cashflow.emergencyRunwayMonths < report.cashflow.debtOnlyRunwayMonths);
+    assert.ok(report.goals.collisions.length === 1);
+    assert.equal(report.goals.collisions[0].status, 'crunch');
+    assert.ok(report.stability.nextActions.length >= 2);
+    assert.ok(report.suggestions.some((s) => s.id.startsWith('goal-collision-')));
   });
 });
 

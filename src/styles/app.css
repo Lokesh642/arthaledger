@@ -1583,7 +1583,283 @@ body:has(.modal-backdrop) .quick-fab {
 .sim-metric-row {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 0.83rem;
+}
+
+/* Report Enhancements: Interest Leak, Liquidity Tiers, Collision Check, Avalanche Planner, Next Actions */
+.interest-leak-callout {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(244, 63, 94, 0.08);
+  border: 1px solid rgba(244, 63, 94, 0.24);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.icon-rose {
+  color: var(--rose);
+  flex-shrink: 0;
+}
+
+.liquidity-bar-track {
+  display: flex;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--track-bg);
+  gap: 2px;
+}
+
+.liquidity-tier-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.liquidity-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-size: 0.83rem;
+}
+
+.liquidity-tier-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  position: relative;
+  padding-left: 16px;
+}
+
+.liquidity-tier-row .legend-dot {
+  position: absolute;
+  left: 0;
+  top: 5px;
+}
+
+.liquidity-tier-row small {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.collision-list,
+.next-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.collision-row,
+.next-action-row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.collision-row.status-crunch {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.07);
+}
+
+.collision-row.status-tight {
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.collision-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+
+.collision-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.collision-pill.crunch {
+  background: rgba(244, 63, 94, 0.16);
+  color: var(--rose);
+}
+
+.collision-pill.tight {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--amber);
+}
+
+.collision-pill.on_track {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.collision-meta {
+  margin-top: 4px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.strategy-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.strategy-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.strategy-pill.active {
+  background: var(--accent);
+  color: #04101c;
+  border-color: transparent;
+}
+
+.planner-top-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 18px;
+  align-items: center;
+}
+
+.planner-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pk-box {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pk-box span {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.pk-box strong {
+  font-size: 0.96rem;
+}
+
+.pk-box small {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.milestone-ladder-wrap {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.ladder-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.milestone-ladder {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.milestone-node {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--emerald);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mn-stage {
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.mn-names {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.mn-freed {
+  font-size: 0.78rem;
+  color: var(--emerald);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mn-freed span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.next-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.na-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.na-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+
+.na-pts-badge {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 /* Google Drive Sync Modal */
@@ -1684,6 +1960,7 @@ body:has(.modal-backdrop) .quick-fab {
   .two-col-grid,
   .dedup-banner-grid,
   .sim-grid,
+  .planner-top-grid,
   .stability-overview-body {
     grid-template-columns: 1fr;
   }
@@ -1714,6 +1991,7 @@ body:has(.modal-backdrop) .quick-fab {
   .kpi-grid,
   .tips-grid,
   .report-summary-strip,
+  .planner-kpis,
   .salary-benchmark-grid,
   .cashflow-legend-grid,
   .form-row-2,
@@ -1721,7 +1999,8 @@ body:has(.modal-backdrop) .quick-fab {
   .theme-grid {
     grid-template-columns: 1fr;
   }
-  .tip-card.horizontal {
+  .tip-card.horizontal,
+  .next-action-row {
     flex-direction: column;
     align-items: flex-start;
   }

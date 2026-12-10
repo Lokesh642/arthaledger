@@ -199,6 +199,83 @@ export interface EndowmentPolicySummary {
   yearsRemaining: number;
 }
 
+export interface ActiveDebtItem {
+  id: string;
+  name: string;
+  kind: 'Loan' | 'Gadget EMI';
+  principal: number;
+  interestRate: number;
+  monthlyEmi: number;
+  remainingMonths: number;
+}
+
+export interface DebtPayoffOrderItem {
+  id: string;
+  name: string;
+  kind: 'Loan' | 'Gadget EMI';
+  interestRate: number;
+  initialPrincipal: number;
+  monthlyEmi: number;
+  closeMonth: number;
+  closeDate: string | null;
+}
+
+export interface DebtReliefMilestone {
+  stage: number;
+  monthNumber: number;
+  date: string;
+  closedNames: string[];
+  closedKinds: Array<'Loan' | 'Gadget EMI'>;
+  freedThisStage: number;
+  cumulativeFreed: number;
+  remainingEmisMonthly: number;
+}
+
+export interface DebtStrategyResult {
+  months: number;
+  debtFreeDate: string | null;
+  totalInterest: number;
+  payoffOrder: DebtPayoffOrderItem[];
+  milestones: DebtReliefMilestone[];
+  monthsSaved?: number;
+  interestSaved?: number;
+}
+
+export interface DebtPayoffComparison {
+  activeCount: number;
+  totalPrincipal: number;
+  totalMonthlyEmis: number;
+  weightedAvgInterestRate: number;
+  monthlyInterestBurn: number;
+  monthlyPrincipalReduction: number;
+  regular: DebtStrategyResult;
+  avalanche: DebtStrategyResult & { monthsSaved: number; interestSaved: number };
+  snowball: DebtStrategyResult & { monthsSaved: number; interestSaved: number };
+}
+
+export interface GoalCollisionRow {
+  goalId: string;
+  goalTitle: string;
+  targetDate: string | null;
+  gap: number;
+  monthsLeft: number | null;
+  requiredMonthly: number;
+  shortfallMonthly: number;
+  status: 'crunch' | 'tight' | 'on_track';
+  note: string;
+}
+
+export interface StabilityNextAction {
+  id: string;
+  pillarKey: string;
+  pointsGain: number;
+  impactRupees: number;
+  title: string;
+  detail: string;
+  actionLabel: string;
+  targetTab: 'overview' | 'liabilities' | 'expenses' | 'friends' | 'investments' | 'advisor';
+}
+
 export interface GoalsSummary {
   activeCount: number;
   completedCount: number;
@@ -207,6 +284,8 @@ export interface GoalsSummary {
   overallPct: number;
   subTasksTotal: number;
   subTasksDone: number;
+  monthlyGoalRequiredTotal?: number;
+  collisions?: GoalCollisionRow[];
 }
 
 export interface ParsedCreditCardBillCandidate {
@@ -252,12 +331,17 @@ export interface FinancialReport {
     netMonthlyLiabilities: number;
     debtFreeMonths: number;
     debtFreeDate: string | null;
+    activeDebtItems: ActiveDebtItem[];
+    debtPayoffComparison: DebtPayoffComparison;
     deduplication: DeduplicationResult;
     creditUtilization: CreditUtilizationSummary;
   };
   savingsAndInvestments: {
     totalLiquidSavings: number;
     totalLockedSavings: number;
+    pfLockedTotal: number;
+    holdLockedTotal: number;
+    earliestUnlockDate: string | null;
     totalSavingsBalance: number;
     accountBreakdowns: SavingsAccountBreakdown[];
     monthlySavingsContribution: number;
@@ -291,6 +375,10 @@ export interface FinancialReport {
     quickCommerceSpend: number;
     otherExpensesSpend: number;
     totalLivingAndFoodSpend: number;
+    essentialLivingBaseline: number;
+    essentialMonthlyBurn: number;
+    upcoming30dDuesTotal: number;
+    liquidAfterUpcomingDues: number;
     totalCommittedOutflow: number;
     unallocatedMonthlySurplus: number;
     effectiveMonthlySavings: number;
@@ -300,6 +388,7 @@ export interface FinancialReport {
     investmentRate: number;
     savingsAndInvestmentRate: number;
     quickCommerceIncomePct: number;
+    debtOnlyRunwayMonths: number;
     emergencyRunwayMonths: number;
     totalAssets: number;
     totalDebtBalance: number;
@@ -308,6 +397,9 @@ export interface FinancialReport {
   stability: {
     score: number;
     band: string;
+    weightedAvgInterestRate: number;
+    monthlyInterestBurn: number;
+    nextActions: StabilityNextAction[];
     pillars: Array<{
       key: string;
       label: string;
@@ -390,6 +482,12 @@ export function computeLoanPrepaymentPlan(
   options: LoanPrepaymentPlanOptions,
   refDate?: Date
 ): LoanPrepaymentPlanResult;
+export function buildActiveDebtItems(loans?: any[], productEmis?: any[], refDate?: Date): ActiveDebtItem[];
+export function computeDebtPayoffComparison(
+  debtItems: ActiveDebtItem[],
+  extraMonthly?: number,
+  refDate?: Date
+): DebtPayoffComparison;
 export function computeUpcomingDueDates(ledger: any, refDate?: Date, windowDays?: number): UpcomingDueItem[];
 export function computeMonthlyTrends(ledger: any, refDate?: Date, monthsCount?: number): MonthlyTrendPoint[];
 export function computeQuickCommerceSummary(orders: any[], targetMonth?: string): QuickCommerceSummary;

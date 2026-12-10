@@ -1,12 +1,39 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CalendarCheck, Compass, Flag, Printer, Sliders, Sparkles, Target } from 'lucide-react';
-import { formatINR, formatMonthLabel } from '../../shared/financeEngine';
+import {
+  ArrowRight,
+  CalendarCheck,
+  Compass,
+  Flag,
+  Flame,
+  Layers,
+  Printer,
+  ShieldAlert,
+  Sliders,
+  Sparkles,
+  Target,
+  Trophy,
+  Zap,
+} from 'lucide-react';
+import {
+  computeDebtPayoffComparison,
+  formatINR,
+  formatMonthLabel,
+} from '../../shared/financeEngine';
 import type { ActiveTab, FinancialReport } from '../types/finance';
 import { CashflowAllocationBar, StabilityGauge } from './Charts';
 
 interface Props {
   report: FinancialReport;
   onNavigate: (tab: ActiveTab) => void;
+}
+
+type PayoffStrategyKey = 'regular' | 'avalanche' | 'snowball';
+
+function scoreFromBands(val: number, bands: Array<[number, number]>, fallback: number, descending = false): number {
+  for (const [threshold, pts] of bands) {
+    if (descending ? val <= threshold : val >= threshold) return pts;
+  }
+  return fallback;
 }
 
 export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
@@ -23,7 +50,33 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
       ? Math.ceil(goalFundingGap / cashflow.unallocatedMonthlySurplus)
       : null;
 
-  // Interactive "What-If" Stability Simulator controls
+  // Interactive Debt Payoff Strategy Planner (Regular vs Avalanche vs Snowball)
+  const [strategy, setStrategy] = useState<PayoffStrategyKey>('avalanche');
+  const [plannerExtra, setPlannerExtra] = useState(3000);
+
+  const plannerComparison = useMemo(() => {
+    return computeDebtPayoffComparison(liabilities.activeDebtItems || [], plannerExtra);
+  }, [liabilities.activeDebtItems, plannerExtra]);
+
+  const selectedPlan = plannerComparison[strategy];
+  const stageOneMilestone = liabilities.debtPayoffComparison?.regular?.milestones?.[0] || null;
+
+  // 3-Tier Liquidity Bar calculations
+  const totalLiquidityAndWealth =
+    savingsAndInvestments.totalLiquidSavings +
+    savingsAndInvestments.totalLockedSavings +
+    savingsAndInvestments.totalPortfolioValue;
+
+  const interestPer100 =
+    cashflow.monthlyIncome > 0
+      ? ((stability.monthlyInterestBurn || 0) / cashflow.monthlyIncome) * 100
+      : 0;
+  const principalPer100 =
+    cashflow.monthlyIncome > 0 && liabilities.debtPayoffComparison
+      ? (liabilities.debtPayoffComparison.monthlyPrincipalReduction / cashflow.monthlyIncome) * 100
+      : 0;
+
+  // Interactive Full 5-Pillar "What-If" Stability Simulator controls
   const [cutQcPct, setCutQcPct] = useState(35);
   const [extraDebtPay, setExtraDebtPay] = useState(5000);
   const [boostSip, setBoostSip] = useState(5000);
@@ -31,11 +84,11 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
   const simulation = useMemo(() => {
     const income = Math.max(1, cashflow.monthlyIncome);
     const qcSaved = Math.round(quickCommerce.discretionaryDeliverySpend * (cutQcPct / 100));
-    const newQcSpend = Math.max(0, quickCommerce.totalSpend - qcSaved);
-    const newQcPct = (newQcSpend / income) * 100;
+    const newLivingSpend = Math.max(0, cashflow.totalLivingAndFoodSpend - qcSaved);
+    const newLivingPct = (newLivingSpend / income) * 100;
 
-    // Extra debt pay reduces annual interest & accelerates EMI payoff; reflect lower effective liability pressure
-    const newLiabilities = Math.max(0, liabilities.netMonthlyLiabilities - extraDebtPay * 0.35);
+    const simPayoff = computeDebtPayoffComparison(liabilities.activeDebtItems || [], extraDebtPay);
+    const newLiabilities = Math.max(0, liabilities.netMonthlyLiabilities - extraDebtPay * 0.4);
     const newDti = (newLiabilities / income) * 100;
 
     const newMonthlySip =
@@ -45,32 +98,65 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
       qcSaved;
     const newInvestRate = (newMonthlySip / income) * 100;
 
-    // Estimate new pillar scores
-    let dtiPts = 4;
-    if (newDti <= 25) dtiPts = 25;
-    else if (newDti <= 35) dtiPts = 21;
-    else if (newDti <= 45) dtiPts = 15;
-    else if (newDti <= 55) dtiPts = 9;
+    // 6-month liquid buffer growth if surplus/boost builds emergency runway
+    const projectedLiquid = savingsAndInvestments.totalLiquidSavings + (qcSaved + boostSip) * 6;
+    const burnBase = Math.max(1, cashflow.essentialMonthlyBurn || liabilities.netMonthlyLiabilities);
+    const projectedRunwayMo = projectedLiquid / burnBase;
 
-    let invPts = 2;
-    if (newInvestRate >= 30) invPts = 25;
-    else if (newInvestRate >= 20) invPts = 20;
-    else if (newInvestRate >= 12) invPts = 14;
-    else if (newInvestRate >= 5) invPts = 8;
+    const dtiPts = scoreFromBands(
+      newDti,
+      [
+        [25, 25],
+        [35, 21],
+        [45, 15],
+        [55, 9],
+      ],
+      4,
+      true
+    );
 
-    let qcPts = 1;
-    if (newQcPct <= 3) qcPts = 15;
-    else if (newQcPct <= 5) qcPts = 12;
-    else if (newQcPct <= 8) qcPts = 8;
-    else if (newQcPct <= 12) qcPts = 4;
+    const invPts = scoreFromBands(
+      newInvestRate,
+      [
+        [30, 25],
+        [20, 20],
+        [12, 14],
+        [5, 8],
+      ],
+      2
+    );
 
-    const emergencyPts = stability.pillars.find((p) => p.key === 'emergency')?.score || 0;
-    const protPts = stability.pillars.find((p) => p.key === 'protection')?.score || 0;
+    const emergencyPts = scoreFromBands(
+      projectedRunwayMo,
+      [
+        [6, 20],
+        [4, 15],
+        [2, 10],
+        [1, 5],
+      ],
+      1
+    );
+
+    const qcPts = scoreFromBands(
+      newLivingPct,
+      [
+        [8, 15],
+        [14, 12],
+        [22, 8],
+        [30, 4],
+      ],
+      1,
+      true
+    );
+
+    const baseProtPts = stability.pillars.find((p) => p.key === 'protection')?.score || 0;
+    const debtBoostProt = extraDebtPay >= 3000 && simPayoff.avalanche.monthsSaved >= 2 ? 2 : 0;
+    const protPts = Math.min(15, baseProtPts + debtBoostProt);
+
     const projectedScore = Math.min(100, Math.round(dtiPts + invPts + emergencyPts + qcPts + protPts));
 
     const monthlyWealthDelta = qcSaved + boostSip + extraDebtPay;
     const oneYearBenefit = monthlyWealthDelta * 12;
-    // 10-year FV of redirected SIP (qcSaved + boostSip) at 12% p.a.
     const monthlyRedirect = qcSaved + boostSip;
     const r = 0.12 / 12;
     const tenYearSipValue =
@@ -78,24 +164,37 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
         ? Math.round(monthlyRedirect * ((Math.pow(1 + r, 120) - 1) / r) * (1 + r))
         : 0;
 
+    const newSurplus = Math.max(0, cashflow.unallocatedMonthlySurplus + qcSaved + boostSip);
+    const simMonthsToFundGoals =
+      goalFundingGap > 0 && newSurplus > 500 ? Math.ceil(goalFundingGap / newSurplus) : null;
+
     return {
       qcSaved,
       newDti,
       newInvestRate,
+      projectedRunwayMo,
+      debtMonthsSaved: simPayoff.avalanche.monthsSaved,
+      debtInterestSaved: simPayoff.avalanche.interestSaved,
       projectedScore,
       scoreGain: projectedScore - stability.score,
       oneYearBenefit,
       tenYearSipValue,
+      simMonthsToFundGoals,
     };
   }, [
     cashflow.monthlyIncome,
+    cashflow.totalLivingAndFoodSpend,
+    cashflow.essentialMonthlyBurn,
+    cashflow.unallocatedMonthlySurplus,
     quickCommerce.discretionaryDeliverySpend,
-    quickCommerce.totalSpend,
     liabilities.netMonthlyLiabilities,
+    liabilities.activeDebtItems,
     savingsAndInvestments.totalMonthlySip,
     savingsAndInvestments.monthlySavingsContribution,
+    savingsAndInvestments.totalLiquidSavings,
     stability.pillars,
     stability.score,
+    goalFundingGap,
     cutQcPct,
     extraDebtPay,
     boostSip,
@@ -107,9 +206,9 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
       <section className="card">
         <div className="card-header">
           <div>
-            <h2>Financial Stability Report & Action Plan</h2>
+            <h2>Financial Stability Report &amp; Action Plan</h2>
             <p className="muted-sm">
-              Generated live from your liabilities, deduplicated CC/EMIs, investments & Swiggy/Zepto
+              Generated live from your liabilities, deduplicated CC/EMIs, investments &amp; Swiggy/Zepto
               spending ({formatMonthLabel(report.activeMonth)})
             </p>
           </div>
@@ -160,9 +259,24 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             surplus={cashflow.unallocatedMonthlySurplus}
           />
         </div>
+
+        {/* Interest-Leak Callout */}
+        {(stability.monthlyInterestBurn > 0 || liabilities.loansMonthly > 0) && (
+          <div className="interest-leak-callout">
+            <Flame size={15} className="icon-rose" />
+            <span>
+              <strong>Interest Leak Check:</strong> Out of every ₹100 earned,{' '}
+              <strong className="text-rose">₹{interestPer100.toFixed(1)}</strong> goes purely to bank
+              interest ({formatINR(stability.monthlyInterestBurn)}/mo burn ·{' '}
+              {stability.weightedAvgInterestRate.toFixed(1)}% weighted APR), while{' '}
+              <strong className="text-emerald">₹{principalPer100.toFixed(1)}</strong> reduces actual
+              loan principal.
+            </span>
+          </div>
+        )}
       </section>
 
-      {/* Innovative Executive Diagnostics Strip (Point 9) */}
+      {/* 4-Card Executive Diagnostics Strip */}
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-head">
@@ -170,15 +284,17 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             <CalendarCheck size={17} className="icon-emerald" />
           </div>
           <div className="kpi-value tabular">
-            {liabilities.debtFreeDate
-              ? `${liabilities.debtFreeMonths} mo`
-              : 'Debt-Free ✓'}
+            {liabilities.debtFreeDate ? `${liabilities.debtFreeMonths} mo` : 'Debt-Free ✓'}
           </div>
           <div className="kpi-sub">
             {liabilities.debtFreeDate
-              ? `By ${formatMonthLabel(liabilities.debtFreeDate)} · Frees ${formatINR(
-                  liabilities.loansMonthly + liabilities.productEmisMonthly
-                )}/mo`
+              ? stageOneMilestone && stageOneMilestone.monthNumber < liabilities.debtFreeMonths
+                ? `Next drop: ${formatMonthLabel(stageOneMilestone.date)} (+${formatINR(
+                    stageOneMilestone.freedThisStage
+                  )}/mo) · Full by ${formatMonthLabel(liabilities.debtFreeDate)}`
+                : `By ${formatMonthLabel(liabilities.debtFreeDate)} · Frees ${formatINR(
+                    liabilities.loansMonthly + liabilities.productEmisMonthly
+                  )}/mo`
               : 'Zero active loans or gadget EMIs'}
           </div>
         </div>
@@ -193,7 +309,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
           </div>
           <div className="kpi-sub">
             {weakestPillar
-              ? `Focus: ${weakestPillar.label} (${weakestPillar.metric}) — +${
+              ? `Focus: ${weakestPillar.label} — +${
                   weakestPillar.max - weakestPillar.score
                 } pts upside`
               : 'All pillars maxed'}
@@ -209,79 +325,373 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             {formatINR(savingsAndInvestments.totalLiquidSavings)}
           </div>
           <div className="kpi-sub">
+            {cashflow.emergencyRunwayMonths.toFixed(1)} mo true runway
             {savingsAndInvestments.totalLockedSavings > 0
-              ? `${formatINR(savingsAndInvestments.totalLockedSavings)} locked (PF / 10% hold)`
-              : `${cashflow.emergencyRunwayMonths.toFixed(1)} mo emergency runway`}
+              ? ` · ${formatINR(savingsAndInvestments.totalLockedSavings)} locked${
+                  savingsAndInvestments.earliestUnlockDate
+                    ? ` (unlocks ${savingsAndInvestments.earliestUnlockDate})`
+                    : ''
+                }`
+              : ''}
           </div>
         </div>
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Goals &amp; Endowment Wealth</span>
+            <span>Goals &amp; 30d Buffer</span>
             <Flag size={17} className="icon-indigo" />
           </div>
           <div className="kpi-value tabular">
             {goals.totalTarget > 0
               ? `${goals.overallPct.toFixed(0)}% funded`
-              : formatINR(savingsAndInvestments.endowmentProjectedPayout)}
+              : formatINR(cashflow.liquidAfterUpcomingDues)}
           </div>
           <div className="kpi-sub">
             {goals.totalTarget > 0
               ? `Gap ${formatINR(goalFundingGap)}${
                   monthsToFundGoals ? ` (~${monthsToFundGoals} mo)` : ''
-                }${
-                  savingsAndInvestments.endowmentProjectedPayout > 0
-                    ? ` · Endowment ${formatINR(savingsAndInvestments.endowmentProjectedPayout)}`
-                    : ''
-                }`
-              : 'Add Life Goals or Endowment maturity plans'}
+                } · 30d dues ${formatINR(cashflow.upcoming30dDuesTotal)}`
+              : `After 30d dues (${formatINR(cashflow.upcoming30dDuesTotal)} upcoming)`}
           </div>
         </div>
       </div>
 
-      {/* 5-Pillar Stability Scorecard */}
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2>5-Pillar Financial Health Breakdown</h2>
-            <p className="muted-sm">
-              Pinpoints which exact ratio is helping or holding back your {stability.score}/100 rank
-            </p>
+      {/* 3-Tier Liquidity & Wealth Bar + Goal Liquidity Collision Detector */}
+      <div className="two-col-grid">
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <Layers size={18} className="icon-sky" />
+              <div>
+                <h2>3-Tier Cash &amp; Wealth Liquidity</h2>
+                <p className="muted-sm">
+                  Only Tier 1 protects your {cashflow.emergencyRunwayMonths.toFixed(1)}-month
+                  emergency runway (burn {formatINR(cashflow.essentialMonthlyBurn)}/mo)
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="category-bars">
-          {stability.pillars.map((p) => {
-            const pct = (p.score / p.max) * 100;
-            const color = pct >= 75 ? '#10b981' : pct >= 45 ? '#f59e0b' : '#e11d48';
-            return (
-              <div key={p.key} className="pillar-row">
-                <div className="pillar-labels">
+
+          {totalLiquidityAndWealth > 0 ? (
+            <>
+              <div className="liquidity-bar-track">
+                {[
+                  {
+                    label: 'Tier 1: Instant Cash',
+                    val: savingsAndInvestments.totalLiquidSavings,
+                    color: '#10b981',
+                  },
+                  {
+                    label: 'Tier 2: PF / Cooldown Hold',
+                    val: savingsAndInvestments.totalLockedSavings,
+                    color: '#f59e0b',
+                  },
+                  {
+                    label: 'Tier 3: Portfolio & Endowment',
+                    val: savingsAndInvestments.totalPortfolioValue,
+                    color: '#6366f1',
+                  },
+                ].map((tier) => {
+                  const pct = (tier.val / totalLiquidityAndWealth) * 100;
+                  if (pct <= 0.5) return null;
+                  return (
+                    <div
+                      key={tier.label}
+                      className="cashflow-segment"
+                      style={{ width: `${pct}%`, backgroundColor: tier.color }}
+                      title={`${tier.label}: ${formatINR(tier.val)} (${pct.toFixed(1)}%)`}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="liquidity-tier-list tabular">
+                <div className="liquidity-tier-row">
                   <span>
-                    {p.label} <span className="muted-xs">({p.metric})</span>
+                    <i className="legend-dot" style={{ backgroundColor: '#10b981' }} />
+                    <strong>Instant Emergency Cash</strong>
+                    <small>Bank + 90% High-Yield instant</small>
                   </span>
-                  <strong className="tabular">
-                    {p.score} / {p.max}
-                  </strong>
+                  <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong>
                 </div>
-                <div className="progress-track sm">
-                  <div className="progress-fill" style={{ width: `${pct}%`, backgroundColor: color }} />
+                <div className="liquidity-tier-row">
+                  <span>
+                    <i className="legend-dot" style={{ backgroundColor: '#f59e0b' }} />
+                    <strong>Restricted / Cooldown Cash</strong>
+                    <small>
+                      PF ({formatINR(savingsAndInvestments.pfLockedTotal)}) · Hold (
+                      {formatINR(savingsAndInvestments.holdLockedTotal)})
+                      {savingsAndInvestments.earliestUnlockDate
+                        ? ` · Unlocks ${savingsAndInvestments.earliestUnlockDate}`
+                        : ''}
+                    </small>
+                  </span>
+                  <strong>{formatINR(savingsAndInvestments.totalLockedSavings)}</strong>
+                </div>
+                <div className="liquidity-tier-row">
+                  <span>
+                    <i className="legend-dot" style={{ backgroundColor: '#6366f1' }} />
+                    <strong>Long-Term Wealth &amp; Endowment</strong>
+                    <small>
+                      Portfolio + Metals + Endowment (
+                      {formatINR(savingsAndInvestments.endowmentAccruedValue)})
+                    </small>
+                  </span>
+                  <strong>{formatINR(savingsAndInvestments.totalPortfolioValue)}</strong>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      </section>
+            </>
+          ) : (
+            <p className="muted-sm">
+              Add liquid savings, PF/High-Yield buckets, or investments to map liquidity tiers.
+            </p>
+          )}
+        </section>
 
-      {/* Interactive What-If Simulator */}
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <ShieldAlert size={18} className="icon-amber" />
+              <div>
+                <h2>Goal &amp; 30-Day Cashflow Check</h2>
+                <p className="muted-sm">
+                  Upcoming 30d bills: {formatINR(cashflow.upcoming30dDuesTotal)} · Buffer after dues:{' '}
+                  <strong
+                    className={
+                      cashflow.liquidAfterUpcomingDues >= 0 ? 'text-emerald' : 'text-rose'
+                    }
+                  >
+                    {formatINR(cashflow.liquidAfterUpcomingDues)}
+                  </strong>
+                </p>
+              </div>
+            </div>
+            <button className="btn-outline-sm no-print" onClick={() => onNavigate('investments')}>
+              Goals <ArrowRight size={13} />
+            </button>
+          </div>
+
+          {goals.collisions && goals.collisions.length > 0 ? (
+            <div className="collision-list">
+              {goals.collisions.slice(0, 4).map((c) => (
+                <div key={c.goalId} className={`collision-row status-${c.status}`}>
+                  <div className="collision-top">
+                    <strong>{c.goalTitle}</strong>
+                    <span className={`collision-pill ${c.status}`}>
+                      {c.status === 'crunch'
+                        ? 'Cash Crunch'
+                        : c.status === 'tight'
+                        ? 'Tight Pace'
+                        : 'On Track'}
+                    </span>
+                  </div>
+                  <div className="collision-meta tabular">
+                    Gap {formatINR(c.gap)} · {c.note}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted-sm">
+              No active goal funding conflicts detected. Add target dates under Goals &amp; Life
+              Quests to stress-test cashflow timelines.
+            </p>
+          )}
+        </section>
+      </div>
+
+      {/* Boss-Clear Debt Milestone Ladder + Interactive Avalanche vs Snowball Planner */}
+      {plannerComparison.activeCount > 0 && (
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <Zap size={18} className="icon-emerald" />
+              <div>
+                <h2>Avalanche vs Snowball Debt Payoff Planner</h2>
+                <p className="muted-sm">
+                  Automatically rolls freed EMIs from finished loans into the next target (Weighted
+                  APR: {plannerComparison.weightedAvgInterestRate.toFixed(1)}%)
+                </p>
+              </div>
+            </div>
+
+            <div className="strategy-pills no-print">
+              {(
+                [
+                  ['regular', 'Regular EMIs'],
+                  ['avalanche', 'Avalanche (Highest %)'],
+                  ['snowball', 'Snowball (Smallest ₹)'],
+                ] as Array<[PayoffStrategyKey, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`strategy-pill ${strategy === key ? 'active' : ''}`}
+                  onClick={() => setStrategy(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="planner-top-grid">
+            <div className="slider-group no-print">
+              <div className="slider-head">
+                <span>Extra Monthly Payoff Accelerator</span>
+                <strong className="tabular">{formatINR(plannerExtra)}/mo</strong>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="30000"
+                step="500"
+                value={plannerExtra}
+                onChange={(e) => setPlannerExtra(Number(e.target.value))}
+              />
+            </div>
+
+            <div className="planner-kpis tabular">
+              <div className="pk-box">
+                <span>Projected Debt-Free</span>
+                <strong>
+                  {selectedPlan.months} mo ({formatMonthLabel(selectedPlan.debtFreeDate || undefined)})
+                </strong>
+                {strategy !== 'regular' && (selectedPlan.monthsSaved || 0) > 0 && (
+                  <small className="text-emerald">
+                    {selectedPlan.monthsSaved} mo faster than Regular
+                  </small>
+                )}
+              </div>
+              <div className="pk-box">
+                <span>Total Future Interest</span>
+                <strong>{formatINR(selectedPlan.totalInterest)}</strong>
+                {strategy !== 'regular' && (selectedPlan.interestSaved || 0) > 0 && (
+                  <small className="text-emerald">
+                    Saves {formatINR(selectedPlan.interestSaved || 0)}
+                  </small>
+                )}
+              </div>
+              <div className="pk-box">
+                <span>Monthly Interest Burn</span>
+                <strong className="text-rose">{formatINR(plannerComparison.monthlyInterestBurn)}/mo</strong>
+                <small>
+                  Principal cut: {formatINR(plannerComparison.monthlyPrincipalReduction)}/mo
+                </small>
+              </div>
+            </div>
+          </div>
+
+          {/* Boss-Clear Milestone Ladder */}
+          <div className="milestone-ladder-wrap">
+            <div className="ladder-title">
+              Boss-Clear Debt Relief Ladder ({strategy === 'regular' ? 'Regular' : strategy === 'avalanche' ? 'Avalanche' : 'Snowball'} Order)
+            </div>
+            <div className="milestone-ladder">
+              {selectedPlan.milestones.map((m) => (
+                <div key={`${m.stage}-${m.monthNumber}`} className="milestone-node">
+                  <div className="mn-stage">
+                    Stage {m.stage} · {formatMonthLabel(m.date)} ({m.monthNumber} mo)
+                  </div>
+                  <div className="mn-names">{m.closedNames.join(' + ')}</div>
+                  <div className="mn-freed tabular">
+                    +{formatINR(m.freedThisStage)}/mo freed
+                    <span>Cumulative raise: +{formatINR(m.cumulativeFreed)}/mo</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 5-Pillar Stability Scorecard + Next Rank Boosts Action Queue */}
+      <div className="two-col-grid">
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>5-Pillar Financial Health Breakdown</h2>
+              <p className="muted-sm">
+                Pinpoints which exact ratio is helping or holding back your {stability.score}/100
+                rank
+              </p>
+            </div>
+          </div>
+          <div className="category-bars">
+            {stability.pillars.map((p) => {
+              const pct = (p.score / p.max) * 100;
+              const color = pct >= 75 ? '#10b981' : pct >= 45 ? '#f59e0b' : '#e11d48';
+              return (
+                <div key={p.key} className="pillar-row">
+                  <div className="pillar-labels">
+                    <span>
+                      {p.label} <span className="muted-xs">({p.metric})</span>
+                    </span>
+                    <strong className="tabular">
+                      {p.score} / {p.max}
+                    </strong>
+                  </div>
+                  <div className="progress-track sm">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${pct}%`, backgroundColor: color }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <Trophy size={18} className="icon-amber" />
+              <div>
+                <h2>Next Rank Boost Checklist</h2>
+                <p className="muted-sm">Highest-ROI steps to push your Stability Score up fastest</p>
+              </div>
+            </div>
+          </div>
+
+          {stability.nextActions && stability.nextActions.length > 0 ? (
+            <div className="next-actions-list">
+              {stability.nextActions.slice(0, 4).map((act) => (
+                <div key={act.id} className="next-action-row">
+                  <div className="na-body">
+                    <div className="na-top">
+                      <span className="na-pts-badge">+{act.pointsGain} pts</span>
+                      <strong>{act.title}</strong>
+                    </div>
+                    <p className="muted-xs">{act.detail}</p>
+                  </div>
+                  <button
+                    className="btn-outline-sm no-print"
+                    onClick={() => onNavigate(act.targetTab)}
+                  >
+                    {act.actionLabel} <ArrowRight size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted-sm">
+              All 5 financial stability pillars are maxed out at elite rank!
+            </p>
+          )}
+        </section>
+      </div>
+
+      {/* Interactive Full 5-Pillar What-If Simulator */}
       <section className="card no-print">
         <div className="card-header">
           <div className="title-with-icon">
             <Sliders size={18} className="icon-indigo" />
             <div>
-              <h2>“What-If” Financial Stability Simulator</h2>
+              <h2>“What-If” Full 5-Pillar Stability Simulator</h2>
               <p className="muted-sm">
-                Adjust levers below to see how small habit & debt changes raise your score and 10-year
-                wealth
+                Adjust levers below to update Score, Runway, Debt-Free months, Goal ETA &amp;
+                10-year wealth together
               </p>
             </div>
           </div>
@@ -291,7 +701,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
           <div className="sim-controls">
             <div className="slider-group">
               <div className="slider-head">
-                <span>Trim discretionary Swiggy & Zepto orders</span>
+                <span>Trim discretionary Swiggy &amp; Zepto orders</span>
                 <strong className="tabular">
                   {cutQcPct}% (−{formatINR(simulation.qcSaved)}/mo)
                 </strong>
@@ -354,6 +764,24 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                 <strong>{simulation.newInvestRate.toFixed(1)}% of income</strong>
               </div>
               <div className="sim-metric-row">
+                <span>6-Mo Projected Emergency Runway</span>
+                <strong>{simulation.projectedRunwayMo.toFixed(1)} mo</strong>
+              </div>
+              {simulation.debtMonthsSaved > 0 && (
+                <div className="sim-metric-row">
+                  <span>Avalanche Debt-Free Speedup</span>
+                  <strong className="text-emerald">
+                    {simulation.debtMonthsSaved} mo faster (saves {formatINR(simulation.debtInterestSaved)})
+                  </strong>
+                </div>
+              )}
+              {simulation.simMonthsToFundGoals && (
+                <div className="sim-metric-row">
+                  <span>Simulated Goal Funding ETA</span>
+                  <strong>~{simulation.simMonthsToFundGoals} mo</strong>
+                </div>
+              )}
+              <div className="sim-metric-row">
                 <span>1-Year Extra Cash / Debt Reduction</span>
                 <strong className="text-emerald">+{formatINR(simulation.oneYearBenefit)}</strong>
               </div>
@@ -372,9 +800,9 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
           <div className="title-with-icon">
             <Sparkles size={18} className="icon-emerald" />
             <div>
-              <h2>Personalized Tips & Recommendations ({suggestions.length})</h2>
+              <h2>Personalized Tips &amp; Recommendations ({suggestions.length})</h2>
               <p className="muted-sm">
-                Ordered by impact on your cashflow stability, debt cost & wealth trajectory
+                Ordered by impact on your cashflow stability, debt cost &amp; wealth trajectory
               </p>
             </div>
           </div>

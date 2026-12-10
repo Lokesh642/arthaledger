@@ -650,6 +650,227 @@ export function computeLoanPrepaymentPlan(loan, options = {}, refDate = new Date
   };
 }
 
+function addMonthsToYM(refDate, offsetMonths) {
+  const dt = new Date(refDate.getFullYear(), refDate.getMonth() + Math.max(0, offsetMonths), 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Normalize active Loans + Gadget/Product EMIs into amortizable debt items for payoff planning.
+ */
+export function buildActiveDebtItems(loans = [], productEmis = [], refDate = new Date()) {
+  const items = [];
+
+  for (const l of loans) {
+    if (l?.deletedAt) continue;
+    const rem = computeRemainingMonths(
+      l.startDate,
+      l.tenureMonths,
+      l.remainingMonths,
+      refDate,
+      l.dueDay,
+      l.maturityDate
+    );
+    const principal = computeLoanPrincipalRemaining(l, refDate);
+    const emi = Math.max(0, Number(l.monthlyEmi) || 0);
+    if (rem <= 0 || principal <= 0 || emi <= 0) continue;
+    items.push({
+      id: l.id || `loan-${items.length}`,
+      name: l.name || 'Loan',
+      kind: 'Loan',
+      principal: Number(principal),
+      interestRate: Math.max(0, Number(l.interestRate) || 0),
+      monthlyEmi: emi,
+      remainingMonths: rem,
+    });
+  }
+
+  for (const e of productEmis) {
+    if (e?.deletedAt) continue;
+    const rem = computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, refDate, e.dueDay);
+    const emi = Math.max(0, Number(e.monthlyEmi) || 0);
+    if (rem <= 0 || emi <= 0) continue;
+    const rate = Math.max(0, Number(e.interestRate) || 0);
+    const r = rate / 100 / 12;
+    const principal =
+      r > 0 ? Math.round(emi * ((1 - Math.pow(1 + r, -rem)) / r)) : Math.round(emi * rem);
+    items.push({
+      id: e.id || `emi-${items.length}`,
+      name: e.productName || 'Gadget EMI',
+      kind: 'Gadget EMI',
+      principal: Math.max(0, principal),
+      interestRate: rate,
+      monthlyEmi: emi,
+      remainingMonths: rem,
+    });
+  }
+
+  return items;
+}
+
+function simulateMultiDebtStrategy(debtItems, strategy, extraMonthly, refDate) {
+  const active = debtItems
+    .filter((d) => d.principal > 0 && d.monthlyEmi > 0)
+    .map((d) => ({
+      ...d,
+      bal: Number(d.principal),
+      closeMonth: null,
+    }));
+
+  if (active.length === 0) {
+    return {
+      months: 0,
+      debtFreeDate: null,
+      totalInterest: 0,
+      payoffOrder: [],
+      milestones: [],
+    };
+  }
+
+  if (strategy === 'avalanche') {
+    active.sort((a, b) => b.interestRate - a.interestRate || a.principal - b.principal);
+  } else if (strategy === 'snowball') {
+    active.sort((a, b) => a.principal - b.principal || b.interestRate - a.interestRate);
+  }
+
+  const totalBaseEmis = active.reduce((s, d) => s + d.monthlyEmi, 0);
+  const monthlyBudget =
+    strategy === 'regular' ? totalBaseEmis : totalBaseEmis + Math.max(0, Number(extraMonthly) || 0);
+
+  let month = 0;
+  let totalInterest = 0;
+  const maxMonths = 480;
+
+  while (month < maxMonths && active.some((d) => d.bal > 0.5)) {
+    month += 1;
+    let remainingBudget = monthlyBudget;
+
+    for (const d of active) {
+      if (d.bal <= 0.5) continue;
+      const monthlyInt = d.bal * ((d.interestRate || 0) / 100 / 12);
+      totalInterest += monthlyInt;
+      d.bal += monthlyInt;
+    }
+
+    for (const d of active) {
+      if (d.bal <= 0.5) continue;
+      const minPay = Math.min(d.bal, d.monthlyEmi);
+      d.bal -= minPay;
+      remainingBudget -= minPay;
+    }
+
+    if (strategy !== 'regular' && remainingBudget > 0.01) {
+      for (const d of active) {
+        if (d.bal <= 0.5 || remainingBudget <= 0.01) continue;
+        const extraPay = Math.min(d.bal, remainingBudget);
+        d.bal -= extraPay;
+        remainingBudget -= extraPay;
+      }
+    }
+
+    for (const d of active) {
+      if (d.bal <= 0.5 && d.closeMonth === null) {
+        d.bal = 0;
+        d.closeMonth = month;
+      }
+    }
+  }
+
+  for (const d of active) {
+    if (d.closeMonth === null) {
+      d.closeMonth = month;
+    }
+  }
+
+  const payoffOrder = [...active]
+    .sort((a, b) => a.closeMonth - b.closeMonth || b.interestRate - a.interestRate)
+    .map((d) => ({
+      id: d.id,
+      name: d.name,
+      kind: d.kind,
+      interestRate: d.interestRate,
+      initialPrincipal: Math.round(d.principal),
+      monthlyEmi: d.monthlyEmi,
+      closeMonth: d.closeMonth,
+      closeDate: addMonthsToYM(refDate, d.closeMonth),
+    }));
+
+  const byMonthMap = new Map();
+  for (const item of payoffOrder) {
+    const existing = byMonthMap.get(item.closeMonth) || [];
+    existing.push(item);
+    byMonthMap.set(item.closeMonth, existing);
+  }
+
+  const milestones = [];
+  let cumulativeFreed = 0;
+  let stage = 0;
+  for (const [mNum, closedDebts] of [...byMonthMap.entries()].sort((a, b) => a[0] - b[0])) {
+    stage += 1;
+    const freedThisStage = closedDebts.reduce((s, d) => s + d.monthlyEmi, 0);
+    cumulativeFreed += freedThisStage;
+    milestones.push({
+      stage,
+      monthNumber: mNum,
+      date: addMonthsToYM(refDate, mNum),
+      closedNames: closedDebts.map((d) => d.name),
+      closedKinds: closedDebts.map((d) => d.kind),
+      freedThisStage: Math.round(freedThisStage),
+      cumulativeFreed: Math.round(cumulativeFreed),
+      remainingEmisMonthly: Math.max(0, Math.round(totalBaseEmis - cumulativeFreed)),
+    });
+  }
+
+  return {
+    months: month,
+    debtFreeDate: addMonthsToYM(refDate, month),
+    totalInterest: Math.round(totalInterest),
+    payoffOrder,
+    milestones,
+  };
+}
+
+/**
+ * Compare Regular EMI schedule vs Avalanche (highest APR first) & Snowball (smallest balance first)
+ * with automatic EMI rollover on debt closure and optional extra monthly payment.
+ */
+export function computeDebtPayoffComparison(debtItems = [], extraMonthly = 0, refDate = new Date()) {
+  const valid = debtItems.filter((d) => d && d.principal > 0 && d.monthlyEmi > 0);
+  const totalPrincipal = valid.reduce((s, d) => s + Number(d.principal || 0), 0);
+  const totalMonthlyEmis = valid.reduce((s, d) => s + Number(d.monthlyEmi || 0), 0);
+  const weightedSum = valid.reduce((s, d) => s + Number(d.principal || 0) * Number(d.interestRate || 0), 0);
+  const weightedAvgInterestRate =
+    totalPrincipal > 0 ? Number((weightedSum / totalPrincipal).toFixed(2)) : 0;
+  const monthlyInterestBurn = Math.round(
+    valid.reduce((s, d) => s + Number(d.principal || 0) * ((Number(d.interestRate) || 0) / 100 / 12), 0)
+  );
+  const monthlyPrincipalReduction = Math.max(0, Math.round(totalMonthlyEmis - monthlyInterestBurn));
+
+  const regular = simulateMultiDebtStrategy(valid, 'regular', 0, refDate);
+  const avalancheRaw = simulateMultiDebtStrategy(valid, 'avalanche', extraMonthly, refDate);
+  const snowballRaw = simulateMultiDebtStrategy(valid, 'snowball', extraMonthly, refDate);
+
+  return {
+    activeCount: valid.length,
+    totalPrincipal: Math.round(totalPrincipal),
+    totalMonthlyEmis: Math.round(totalMonthlyEmis),
+    weightedAvgInterestRate,
+    monthlyInterestBurn,
+    monthlyPrincipalReduction,
+    regular,
+    avalanche: {
+      ...avalancheRaw,
+      monthsSaved: Math.max(0, regular.months - avalancheRaw.months),
+      interestSaved: Math.max(0, regular.totalInterest - avalancheRaw.totalInterest),
+    },
+    snowball: {
+      ...snowballRaw,
+      monthsSaved: Math.max(0, regular.months - snowballRaw.months),
+      interestSaved: Math.max(0, regular.totalInterest - snowballRaw.totalInterest),
+    },
+  };
+}
+
 /**
  * Compute upcoming due dates within windowDays across CC bills, loans, EMIs, rent, premiums, and friends.
  * @param {object} ledger
@@ -1243,6 +1464,9 @@ export function computeFinancialReport(ledger, options = {}) {
     debtFreeDate = `${dfDt.getFullYear()}-${String(dfDt.getMonth() + 1).padStart(2, '0')}`;
   }
 
+  const activeDebtItems = buildActiveDebtItems(loans, productEmis, nowRef);
+  const debtPayoffComparison = computeDebtPayoffComparison(activeDebtItems, 0, nowRef);
+
   const ccBillsTotal = creditCardBills.reduce(
     (s, b) => s + Math.max(0, Number(b.statementAmount) || 0),
     0
@@ -1281,6 +1505,17 @@ export function computeFinancialReport(ledger, options = {}) {
   const accountBreakdowns = savingsAccounts.map((a) => computeAccountLiquidBreakdown(a, nowRef));
   const totalLiquidFromAccounts = accountBreakdowns.reduce((s, a) => s + a.liquidAvailable, 0);
   const totalLockedSavings = accountBreakdowns.reduce((s, a) => s + a.lockedAmount, 0);
+  const pfLockedTotal = accountBreakdowns
+    .filter((a) => a.bucketType === 'PF Account')
+    .reduce((s, a) => s + a.lockedAmount, 0);
+  const holdLockedTotal = accountBreakdowns
+    .filter((a) => a.bucketType === 'High-Yield App')
+    .reduce((s, a) => s + a.lockedAmount, 0);
+  const earliestUnlockDate =
+    accountBreakdowns
+      .filter((a) => a.lockedAmount > 0 && a.nextEligibleDate)
+      .map((a) => a.nextEligibleDate)
+      .sort()[0] || null;
   const monthlySavingsContribution = savingsAccounts.reduce(
     (s, a) => s + Math.max(0, Number(a.monthlyContribution) || 0),
     0
@@ -1364,10 +1599,20 @@ export function computeFinancialReport(ledger, options = {}) {
   const quickCommerceIncomePct =
     monthlyIncome > 0 ? (quickCommerce.totalSpend / monthlyIncome) * 100 : 0;
 
-  // Essential monthly baseline for emergency runway uses TRUE liquid savings
-  const essentialMonthlyBurn = Math.max(1, netMonthlyLiabilities);
+  // True essential burn includes Liabilities + Essential Living (Bike/Fuel, Utilities, Groceries)
+  const essentialLivingBaseline = Math.max(
+    0,
+    Math.round(
+      otherExpenses.bikeAndFuelTotal +
+        (Number(otherExpenses.byCategory?.['Utilities & Bills']) || 0) +
+        quickCommerce.groceriesTotal
+    )
+  );
+  const essentialMonthlyBurn = netMonthlyLiabilities + essentialLivingBaseline;
+  const debtOnlyRunwayMonths =
+    netMonthlyLiabilities > 0 ? totalLiquidSavings / netMonthlyLiabilities : totalLiquidSavings > 0 ? 12 : 0;
   const emergencyRunwayMonths =
-    netMonthlyLiabilities > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
+    essentialMonthlyBurn > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
 
   // Net worth snapshot includes locked PF/hold + Endowment accrued + Portfolio + Friend receivable
   const totalAssets = totalSavingsBalance + totalPortfolioValue + friends.totalToGetBack;
@@ -1424,15 +1669,23 @@ export function computeFinancialReport(ledger, options = {}) {
     else lifestyleScore = 1;
   }
 
-  // Pillar E: Risk Protection & Debt Quality (max 15 pts)
+  // Pillar E: Risk Protection & Interest-Weighted Debt Quality (max 15 pts)
   const hasHealthInsurance = premiums.some((p) => p.category === 'Health');
   const hasTermLife = premiums.some((p) => p.category === 'Term Life');
-  const highInterestLoans = loans.filter((l) => (Number(l.interestRate) || 0) >= 12);
-  let protectionScore = 5;
+  const wair = debtPayoffComparison.weightedAvgInterestRate;
+  let debtQualityPts = 4;
+  if (activeDebtItems.length > 0 || ccBillsUnpaid > 0) {
+    if (ccBillsUnpaid > 0) debtQualityPts = wair <= 12 ? 1 : 0;
+    else if (wair <= 9) debtQualityPts = 4;
+    else if (wair <= 12) debtQualityPts = 3;
+    else if (wair <= 16) debtQualityPts = 2;
+    else if (wair <= 20) debtQualityPts = 1;
+    else debtQualityPts = 0;
+  }
+  let protectionScore = 3;
   if (hasHealthInsurance) protectionScore += 5;
   if (hasTermLife) protectionScore += 3;
-  if (highInterestLoans.length === 0) protectionScore += 2;
-  protectionScore = Math.min(15, protectionScore);
+  protectionScore = Math.min(15, protectionScore + debtQualityPts);
 
   const stabilityScore = Math.round(
     dtiScore + investScore + emergencyScore + lifestyleScore + protectionScore
@@ -1444,7 +1697,174 @@ export function computeFinancialReport(ledger, options = {}) {
   else if (stabilityScore >= 45) stabilityBand = 'Moderate / Vulnerable';
 
   const creditUtilization = computeCreditUtilization(creditCardBills);
-  const upcomingDues = computeUpcomingDueDates(ledger);
+  const upcomingDues = computeUpcomingDueDates(ledger, nowRef, 15);
+  const upcomingDues30d = computeUpcomingDueDates(ledger, nowRef, 30);
+  const upcoming30dDuesTotal = Math.round(
+    upcomingDues30d.reduce((s, u) => s + Math.max(0, Number(u.amount) || 0), 0)
+  );
+  const liquidAfterUpcomingDues = Math.round(totalLiquidSavings - upcoming30dDuesTotal);
+
+  // Goal vs Liquidity Collision Detection
+  const goalCollisions = [];
+  let monthlyGoalRequiredTotal = 0;
+  for (const g of goals) {
+    if (g.status === 'completed') continue;
+    const tgt = Math.max(0, Number(g.targetAmount) || 0);
+    const saved = Math.max(0, Number(g.savedAmount) || 0);
+    const gap = Math.max(0, tgt - saved);
+    if (gap <= 0) continue;
+
+    let monthsLeft = null;
+    if (g.targetDate && /^\d{4}-\d{2}/.test(String(g.targetDate))) {
+      const [yStr, mStr] = String(g.targetDate).split('-');
+      const y = Number(yStr);
+      const m = Number(mStr);
+      if (y > 1900 && m >= 1 && m <= 12) {
+        monthsLeft = Math.max(1, (y - nowRef.getFullYear()) * 12 + (m - (nowRef.getMonth() + 1)));
+      }
+    }
+
+    const freeSurplus = Math.max(0, unallocatedMonthlySurplus);
+    const requiredMonthly =
+      monthsLeft !== null ? Math.ceil(gap / monthsLeft) : Math.round(Math.min(gap, freeSurplus > 0 ? freeSurplus : gap));
+    if (monthsLeft !== null) {
+      monthlyGoalRequiredTotal += requiredMonthly;
+    }
+
+    const shortfallMonthly = monthsLeft !== null ? Math.max(0, requiredMonthly - freeSurplus) : 0;
+    let status = 'on_track';
+    if (monthsLeft !== null && monthsLeft <= 12 && shortfallMonthly > 0) status = 'crunch';
+    else if ((monthsLeft !== null && requiredMonthly > freeSurplus * 0.7) || freeSurplus <= 0) status = 'tight';
+
+    const note =
+      monthsLeft !== null
+        ? shortfallMonthly > 0
+          ? `Needs ${formatINR(requiredMonthly)}/mo over ${monthsLeft} mo (${formatINR(shortfallMonthly)}/mo above free surplus)`
+          : `Needs ${formatINR(requiredMonthly)}/mo over ${monthsLeft} mo — fits current surplus`
+        : freeSurplus > 0
+          ? `Flexible target · ~${Math.ceil(gap / freeSurplus)} mo at current surplus`
+          : `Flexible target · No free monthly surplus yet`;
+
+    goalCollisions.push({
+      goalId: g.id,
+      goalTitle: g.title || 'Goal',
+      targetDate: g.targetDate || null,
+      gap: Math.round(gap),
+      monthsLeft,
+      requiredMonthly,
+      shortfallMonthly: Math.round(shortfallMonthly),
+      status,
+      note,
+    });
+  }
+
+  // Next Rank Boosts Action Queue (highest pointsGain first)
+  const nextActions = [];
+  if (monthlyIncome > 0 && dtiScore < 25) {
+    const nextCap = dtiRatio > 55 ? 55 : dtiRatio > 45 ? 45 : dtiRatio > 35 ? 35 : 25;
+    const nextPts = nextCap === 55 ? 9 : nextCap === 45 ? 15 : nextCap === 35 ? 21 : 25;
+    const neededDrop = Math.max(0, Math.round(netMonthlyLiabilities - (monthlyIncome * nextCap) / 100));
+    nextActions.push({
+      id: 'boost-dti',
+      pillarKey: 'dti',
+      pointsGain: nextPts - dtiScore,
+      impactRupees: neededDrop,
+      title: `Drop DTI below ${nextCap}% (cut ${formatINR(neededDrop)}/mo debt load)`,
+      detail: `Closing or prepaying a short EMI drops DTI from ${dtiRatio.toFixed(1)}% to <=${nextCap}%.`,
+      actionLabel: 'Paydown Debt',
+      targetTab: 'liabilities',
+    });
+  }
+  if (debtQualityPts < 4) {
+    const topLoan = [...loans]
+      .filter((l) => computeLoanPrincipalRemaining(l, nowRef) > 0)
+      .sort((a, b) => (Number(b.interestRate) || 0) - (Number(a.interestRate) || 0))[0];
+    nextActions.push({
+      id: 'boost-debt-quality',
+      pillarKey: 'protection',
+      pointsGain: Math.max(1, 4 - debtQualityPts),
+      impactRupees: debtPayoffComparison.monthlyInterestBurn,
+      title: topLoan
+        ? `Target "${topLoan.name}" (${topLoan.interestRate}% APR) to cut ${formatINR(debtPayoffComparison.monthlyInterestBurn)}/mo interest`
+        : 'Clear unpaid CC balances to unlock Debt Quality points',
+      detail: `Your weighted average debt APR is ${wair.toFixed(1)}%. Lowering it under 12% boosts Debt Quality.`,
+      actionLabel: 'Prepay Loan',
+      targetTab: 'liabilities',
+    });
+  }
+  if (!hasHealthInsurance) {
+    nextActions.push({
+      id: 'boost-health',
+      pillarKey: 'protection',
+      pointsGain: 5,
+      impactRupees: 0,
+      title: 'Add Health Insurance cover (+5 pts instantly)',
+      detail: 'Protects emergency cash from sudden hospital bills.',
+      actionLabel: 'Add Policy',
+      targetTab: 'liabilities',
+    });
+  }
+  if (!hasTermLife && (activeLoans.length > 0 || activeProductEmis.length > 0)) {
+    nextActions.push({
+      id: 'boost-term',
+      pillarKey: 'protection',
+      pointsGain: 3,
+      impactRupees: 0,
+      title: 'Add Term Life cover alongside loans (+3 pts)',
+      detail: 'Shields family/dependents from active debt obligations.',
+      actionLabel: 'Add Policy',
+      targetTab: 'liabilities',
+    });
+  }
+  if (emergencyScore < 20 && essentialMonthlyBurn > 0) {
+    const nextMo = emergencyRunwayMonths < 1 ? 1 : emergencyRunwayMonths < 2 ? 2 : emergencyRunwayMonths < 4 ? 4 : 6;
+    const nextPts = nextMo === 1 ? 5 : nextMo === 2 ? 10 : nextMo === 4 ? 15 : 20;
+    const neededCash = Math.max(0, Math.round(nextMo * essentialMonthlyBurn - totalLiquidSavings));
+    nextActions.push({
+      id: 'boost-emergency',
+      pillarKey: 'emergency',
+      pointsGain: nextPts - emergencyScore,
+      impactRupees: neededCash,
+      title: `Add ${formatINR(neededCash)} to Liquid Cash for ${nextMo}-mo runway`,
+      detail: `Raises Emergency Runway from ${emergencyRunwayMonths.toFixed(1)} mo to ${nextMo} mo (true burn ${formatINR(essentialMonthlyBurn)}/mo).`,
+      actionLabel: 'Add Savings',
+      targetTab: 'investments',
+    });
+  }
+  if (monthlyIncome > 0 && investScore < 25) {
+    const nextRate = savingsAndInvestmentRate < 5 ? 5 : savingsAndInvestmentRate < 12 ? 12 : savingsAndInvestmentRate < 20 ? 20 : 30;
+    const nextPts = nextRate === 5 ? 8 : nextRate === 12 ? 14 : nextRate === 20 ? 20 : 25;
+    const gapSip = Math.max(
+      0,
+      Math.round((monthlyIncome * nextRate) / 100 - (totalMonthlySip + Math.max(0, monthlySavingsContribution)))
+    );
+    nextActions.push({
+      id: 'boost-invest',
+      pillarKey: 'invest',
+      pointsGain: nextPts - investScore,
+      impactRupees: gapSip,
+      title: `Increase SIP / Savings by ${formatINR(gapSip)}/mo to hit ${nextRate}%`,
+      detail: `Moves Savings & SIP Rate from ${savingsAndInvestmentRate.toFixed(1)}% to ${nextRate}%.`,
+      actionLabel: 'Boost SIP',
+      targetTab: 'investments',
+    });
+  }
+  if (monthlyIncome > 0 && lifestyleScore < 15) {
+    const nextPct = livingExpensesPctOfIncome > 30 ? 30 : livingExpensesPctOfIncome > 22 ? 22 : livingExpensesPctOfIncome > 14 ? 14 : 8;
+    const nextPts = nextPct === 30 ? 4 : nextPct === 22 ? 8 : nextPct === 14 ? 12 : 15;
+    const trimAmt = Math.max(0, Math.round(totalLivingAndFoodSpend - (monthlyIncome * nextPct) / 100));
+    nextActions.push({
+      id: 'boost-lifestyle',
+      pillarKey: 'lifestyle',
+      pointsGain: nextPts - lifestyleScore,
+      impactRupees: trimAmt,
+      title: `Trim variable spend by ${formatINR(trimAmt)}/mo (under ${nextPct}%)`,
+      detail: `Lowers Delivery + Travel/Bike spend from ${livingExpensesPctOfIncome.toFixed(1)}% to <=${nextPct}% of income.`,
+      actionLabel: 'Inspect Spend',
+      targetTab: 'expenses',
+    });
+  }
+  nextActions.sort((a, b) => b.pointsGain - a.pointsGain || b.impactRupees - a.impactRupees);
   const monthlyTrends = computeMonthlyTrends(ledger);
 
   const budgetCfg = profile.categoryBudgets || {};
@@ -1523,6 +1943,9 @@ export function computeFinancialReport(ledger, options = {}) {
     allHistorySpend: allQcSummary.totalSpend + allExpSummary.totalSpend,
     allHistoryShopping: allExpSummary.onlineShoppingTotal,
     allHistoryRides: allExpSummary.ridesTotal,
+    debtPayoffComparison,
+    goalCollisions,
+    essentialMonthlyBurn,
   });
 
   return {
@@ -1555,12 +1978,17 @@ export function computeFinancialReport(ledger, options = {}) {
       netMonthlyLiabilities,
       debtFreeMonths,
       debtFreeDate,
+      activeDebtItems,
+      debtPayoffComparison,
       deduplication,
       creditUtilization,
     },
     savingsAndInvestments: {
       totalLiquidSavings,
       totalLockedSavings,
+      pfLockedTotal,
+      holdLockedTotal,
+      earliestUnlockDate,
       totalSavingsBalance,
       accountBreakdowns,
       monthlySavingsContribution,
@@ -1578,7 +2006,11 @@ export function computeFinancialReport(ledger, options = {}) {
       totalMonthlySip,
       assetAllocation,
     },
-    goals: goalsSummary,
+    goals: {
+      ...goalsSummary,
+      monthlyGoalRequiredTotal,
+      collisions: goalCollisions,
+    },
     quickCommerce,
     otherExpenses,
     friends,
@@ -1594,6 +2026,10 @@ export function computeFinancialReport(ledger, options = {}) {
       quickCommerceSpend: quickCommerce.totalSpend,
       otherExpensesSpend: otherExpenses.totalSpend,
       totalLivingAndFoodSpend,
+      essentialLivingBaseline,
+      essentialMonthlyBurn,
+      upcoming30dDuesTotal,
+      liquidAfterUpcomingDues,
       totalCommittedOutflow,
       unallocatedMonthlySurplus,
       effectiveMonthlySavings,
@@ -1603,6 +2039,7 @@ export function computeFinancialReport(ledger, options = {}) {
       investmentRate,
       savingsAndInvestmentRate,
       quickCommerceIncomePct,
+      debtOnlyRunwayMonths,
       emergencyRunwayMonths,
       totalAssets,
       totalDebtBalance,
@@ -1611,12 +2048,15 @@ export function computeFinancialReport(ledger, options = {}) {
     stability: {
       score: stabilityScore,
       band: stabilityBand,
+      weightedAvgInterestRate: wair,
+      monthlyInterestBurn: debtPayoffComparison.monthlyInterestBurn,
+      nextActions,
       pillars: [
         { key: 'dti', label: 'Liability Load (DTI)', score: dtiScore, max: 25, metric: `${dtiRatio.toFixed(1)}% of salary` },
         { key: 'invest', label: 'Savings & SIP Rate', score: investScore, max: 25, metric: `${savingsAndInvestmentRate.toFixed(1)}% of salary` },
-        { key: 'emergency', label: 'Emergency Runway', score: emergencyScore, max: 20, metric: `${emergencyRunwayMonths.toFixed(1)} months` },
+        { key: 'emergency', label: 'Emergency Runway', score: emergencyScore, max: 20, metric: `${emergencyRunwayMonths.toFixed(1)} mo (burn ${formatINR(essentialMonthlyBurn)}/mo)` },
         { key: 'lifestyle', label: 'Expenses & Delivery', score: lifestyleScore, max: 15, metric: `${livingExpensesPctOfIncome.toFixed(1)}% of salary` },
-        { key: 'protection', label: 'Insurance & Debt Quality', score: protectionScore, max: 15, metric: `${hasHealthInsurance ? 'Health ✓' : 'No Health'} · ${hasTermLife ? 'Term ✓' : 'No Term'}` },
+        { key: 'protection', label: 'Insurance & Debt Quality', score: protectionScore, max: 15, metric: `${hasHealthInsurance ? 'Health ✓' : 'No Health'} · ${hasTermLife ? 'Term ✓' : 'No Term'} · ${wair.toFixed(1)}% APR` },
       ],
     },
     suggestions,
@@ -1928,6 +2368,36 @@ function generateSuggestions(ctx) {
       impactMonthly: Math.round(avgMonthlyVariable * 0.15),
       actionLabel: 'Explore History',
       targetTab: 'expenses',
+    });
+  }
+
+  // 11. Debt Avalanche Rollover & Goal Liquidity Collisions
+  if (ctx.debtPayoffComparison?.avalanche?.interestSaved >= 1500) {
+    const av = ctx.debtPayoffComparison.avalanche;
+    tips.push({
+      id: 'avalanche-rollover-insight',
+      priority: av.interestSaved >= 10000 ? 'high' : 'medium',
+      category: 'Avalanche Strategy',
+      title: `Roll freed EMIs via Avalanche to save ${formatINR(av.interestSaved)} interest (${av.monthsSaved} mo faster)`,
+      detail: `Instead of spending freed EMIs when short loans end, rolling them automatically into your highest-interest loan closes everything in ${av.months} mo (${formatMonthLabel(av.debtFreeDate)}) without adding any extra salary burden.`,
+      impactMonthly: ctx.debtPayoffComparison.monthlyInterestBurn,
+      actionLabel: 'Compare Strategies',
+      targetTab: 'advisor',
+    });
+  }
+
+  const crunchGoals = (ctx.goalCollisions || []).filter((g) => g.status === 'crunch');
+  if (crunchGoals.length > 0) {
+    const topG = crunchGoals[0];
+    tips.push({
+      id: `goal-collision-${topG.goalId}`,
+      priority: 'high',
+      category: 'Goal Funding Collision',
+      title: `Goal "${topG.goalTitle}" is ${formatINR(topG.shortfallMonthly)}/mo short of target date`,
+      detail: `${topG.note}. Either extend the target month, trim delivery spend, or adjust monthly SIP allocation so emergency reserves aren't drained.`,
+      impactMonthly: topG.shortfallMonthly,
+      actionLabel: 'Review Goals',
+      targetTab: 'investments',
     });
   }
 
