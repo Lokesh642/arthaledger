@@ -18,6 +18,7 @@ import {
 import {
   computeLoanPrincipalRemaining,
   computeRemainingMonths,
+  findDuplicateCreditCardBillIds,
   formatINR,
   formatMonthLabel,
   toMonthlyPremium,
@@ -57,6 +58,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
     Array<{
       selected: boolean;
       sourceMessageId: string;
+      existingBillIdToUpdate?: string;
       savedCardId: string;
       cardName: string;
       cardLast4: string;
@@ -65,6 +67,8 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
       friendName: string;
       minimumDue: string;
       amountInPdf?: boolean;
+      isPaid?: boolean;
+      paymentSource?: string;
       billingMonth: string;
       dueDate: string;
       subject: string;
@@ -78,6 +82,7 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
 
   const savedCards = (ledger.savedCreditCards || []).filter((x) => !x.deletedAt);
   const activeBills = ledger.creditCardBills.filter((x) => !x.deletedAt);
+  const duplicateBillIds = findDuplicateCreditCardBillIds(activeBills);
   const activeEmis = ledger.productEmis.filter((x) => !x.deletedAt);
   const activeLoans = ledger.loans.filter((x) => !x.deletedAt);
   const activeRents = ledger.rents.filter((x) => !x.deletedAt);
@@ -108,8 +113,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
             ? String(c.statementAmount)
             : '0';
         return {
-          selected: true,
+          selected: c.statementAmount > 0,
           sourceMessageId: c.sourceMessageId,
+          existingBillIdToUpdate: c.existingBillIdToUpdate,
           savedCardId: matchedCard?.id || '',
           cardName: matchedCard?.cardName || c.cardHint,
           cardLast4: matchedCard?.last4 || c.cardLast4 || '',
@@ -118,6 +124,8 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
           friendName: matchedCard?.othersUsageName || '',
           minimumDue: c.minimumDue > 0 ? String(c.minimumDue) : '0',
           amountInPdf: c.amountInPdf,
+          isPaid: Boolean(c.isPaid),
+          paymentSource: c.paymentSource,
           billingMonth: c.billingMonth,
           dueDate: c.dueDate,
           subject: c.subject,
@@ -132,14 +140,21 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
     }
   };
 
+  const handleCleanupDuplicateBills = async () => {
+    for (const id of duplicateBillIds) {
+      await onDelete('creditCardBills', id);
+    }
+  };
+
   const handleConfirmCcDrafts = async (e: React.FormEvent) => {
     e.preventDefault();
     for (const d of ccDrafts) {
       if (!d.selected) continue;
       const stmt = Number(d.statementAmount) || 0;
+      if (stmt <= 0) continue;
       const friendAmt = Math.min(stmt, Math.max(0, Number(d.friendCoveredAmount) || 0));
       const matchedCard = savedCards.find((c) => c.id === d.savedCardId);
-      await onAdd<Omit<CreditCardBillItem, 'id'>>('creditCardBills', {
+      const payload: Omit<CreditCardBillItem, 'id'> = {
         cardName: d.cardName.trim() || 'Credit Card',
         savedCardId: d.savedCardId || undefined,
         cardLast4: d.cardLast4 || undefined,
@@ -150,11 +165,16 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
         creditLimit: matchedCard?.creditLimit,
         billingMonth: d.billingMonth,
         dueDate: d.dueDate,
-        isPaid: false,
+        isPaid: Boolean(d.isPaid),
         autoDeduplicateLinkedEmis: true,
         apr: 40,
         sourceMessageId: d.sourceMessageId,
-      });
+      };
+      if (d.existingBillIdToUpdate) {
+        await onUpdate<CreditCardBillItem>('creditCardBills', d.existingBillIdToUpdate, payload);
+      } else {
+        await onAdd<Omit<CreditCardBillItem, 'id'>>('creditCardBills', payload);
+      }
     }
     setCcImportOpen(false);
     setCcDrafts([]);
@@ -363,6 +383,15 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                 </div>
               </div>
               <div className="add-btn-group">
+                {duplicateBillIds.length > 0 && (
+                  <button
+                    className="btn-outline-sm"
+                    onClick={handleCleanupDuplicateBills}
+                    title="Remove duplicate cards in same billing month and ₹0 PDF placeholders"
+                  >
+                    Clean Duplicates ({duplicateBillIds.length})
+                  </button>
+                )}
                 <button
                   className="btn-outline-sm"
                   disabled={ccScanBusy}
@@ -918,9 +947,19 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                           {d.subject || d.cardName} ({formatMonthLabel(d.billingMonth)})
                         </strong>
                       </label>
+                      {d.isPaid && (
+                        <div className="muted-xs text-emerald" style={{ marginBottom: 6 }}>
+                          ✓ Paid confirmation detected ({d.paymentSource || 'CRED'}){d.existingBillIdToUpdate ? ' · Updates existing ₹0/unpaid card' : ''}
+                        </div>
+                      )}
+                      {!d.isPaid && d.existingBillIdToUpdate && (
+                        <div className="muted-xs text-emerald" style={{ marginBottom: 6 }}>
+                          Updates your existing ₹0 statement for this card &amp; month
+                        </div>
+                      )}
                       {d.amountInPdf && (
                         <div className="muted-xs text-amber" style={{ marginBottom: 6 }}>
-                          Amount is inside password-protected PDF statement — enter exact Total Due below.
+                          Amount hidden in password-protected PDF — check &amp; enter Total Due only if CRED/bank alert didn&apos;t catch it.
                         </div>
                       )}
                       {savedCards.length > 0 && (

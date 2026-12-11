@@ -1467,17 +1467,18 @@ export function computeFinancialReport(ledger, options = {}) {
   const activeDebtItems = buildActiveDebtItems(loans, productEmis, nowRef);
   const debtPayoffComparison = computeDebtPayoffComparison(activeDebtItems, 0, nowRef);
 
-  const ccBillsTotal = creditCardBills.reduce(
+  const activeCycleCcBills = selectActiveCycleBills(creditCardBills);
+  const ccBillsTotal = activeCycleCcBills.reduce(
     (s, b) => s + Math.max(0, Number(b.statementAmount) || 0),
     0
   );
-  const ccFriendCoveredTotal = creditCardBills.reduce(
+  const ccFriendCoveredTotal = activeCycleCcBills.reduce(
     (s, b) =>
       s + Math.min(Math.max(0, Number(b.statementAmount) || 0), Math.max(0, Number(b.friendCoveredAmount) || 0)),
     0
   );
   const ccBillsYourTotal = Math.max(0, ccBillsTotal - ccFriendCoveredTotal);
-  const ccBillsUnpaid = creditCardBills
+  const ccBillsUnpaid = activeCycleCcBills
     .filter((b) => !b.isPaid)
     .reduce(
       (s, b) =>
@@ -1492,7 +1493,7 @@ export function computeFinancialReport(ledger, options = {}) {
     0
   );
 
-  const deduplication = computeDeduplication(productEmis, creditCardBills);
+  const deduplication = computeDeduplication(productEmis, activeCycleCcBills);
 
   const grossMonthlyLiabilities =
     loansMonthly + productEmisMonthly + ccBillsYourTotal + rentMonthly + premiumsMonthly;
@@ -1696,7 +1697,7 @@ export function computeFinancialReport(ledger, options = {}) {
   else if (stabilityScore >= 65) stabilityBand = 'Healthy (Room to Optimize)';
   else if (stabilityScore >= 45) stabilityBand = 'Moderate / Vulnerable';
 
-  const creditUtilization = computeCreditUtilization(creditCardBills);
+  const creditUtilization = computeCreditUtilization(activeCycleCcBills);
   const upcomingDues = computeUpcomingDueDates(ledger, nowRef, 15);
   const upcomingDues30d = computeUpcomingDueDates(ledger, nowRef, 30);
   const upcoming30dDuesTotal = Math.round(
@@ -2778,8 +2779,9 @@ function parseTransactionMessage({ id, sourceChannel = 'gmail', from = '', subje
     return null;
   }
 
-  // 3. Reject Credit Card Statements, Monthly Bills, Due Alerts & Card Bill Payments (incl. Amazon Pay ICICI Card)
+  // 3. Reject Credit Card Statements, Monthly Bills, Due Alerts & Card Bill Payments (incl. Amazon Pay ICICI Card & CRED)
   if (
+    /cred\.club|dreamplug/i.test(sender) ||
     /\b(e[\-\s]?statement|credit\s*card\s*statement|statement\s*(?:for|of)\s*(?:your|.*card)|total\s*amount\s*due|minimum\s*amount\s*due|min\.?\s*due|payment\s*due\s*date|bill\s*(?:generated|summary)|credit\s*card\s*bill|card\s*bill\s*payment|towards\s*(?:your\s*)?(?:credit\s*card|.*card\s*(?:no|ending|xx|xxxx))|payment\s*(?:received|credited)\s*(?:for|towards)\s*(?:your\s*)?(?:icici|hdfc|axis|sbi|kotak|amazon\s*pay)?\s*credit\s*card|cred\s*(?:club\s*)?bill\s*payment)\b/i.test(
       combined
     )
@@ -3312,15 +3314,20 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
     return null;
   }
 
+  const isCredEmail = /cred\.club|dreamplug|cred\s*protect/i.test(`${from}\n${combined}`);
+  const isCredPayment =
+    isCredEmail &&
+    /\b(payment\s*confirmation|payment\s*was\s*successful|amount\s*paid|credited\s*to\s*card)\b/i.test(combined);
   const isStatement =
-    /\b(e[\-\s]?statement|credit\s*card\s*statement|monthly\s*statement|statement\s*(?:for|of)\s*(?:the\s*month|your|.*card|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|total\s*(?:amount\s*)?due|minimum\s*(?:amount\s*)?due|credit\s*card\s*bill|bill\s*(?:generated|summary)|payment\s*due\s*date)\b/i.test(
+    /\b(e[\-\s]?statement|credit\s*card\s*statement|monthly\s*statement|statement\s*(?:for|of)\s*(?:the\s*month|your|[^\n]{0,30}card|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|latest\s*statement\s*detected|total\s*(?:amount\s*)?due|minimum\s*(?:amount\s*)?due|credit\s*card\s*bill|bill\s*(?:generated|summary|amount)|payment\s*due\s*date)\b/i.test(
       combined
     );
-  const isPaymentConfirm =
+  const isBankPaymentConfirm =
+    !isCredEmail &&
     /\b(payment\s*(?:of\s*(?:₹|rs\.?|inr)[^\n]*?)?(?:received|credited)\s*(?:for|towards)|thank\s*you\s*for\s*your\s*payment\s*towards)\b/i.test(
       combined
     );
-  if (!isStatement || isPaymentConfirm) return null;
+  if ((!isStatement && !isCredPayment) || isBankPaymentConfirm) return null;
 
   const last4Match = combined.match(
     /(?:ending(?:\s*(?:with|in))?\s*[*xX•\-]*|\bcard\s*(?:no\.?|number|#)?\s*[:\-]?\s*(?:\d{4,6}[*xX•]+|[*xX•\-]+)?|(?:x{2,}|\*{2,}|•{2,})\s*[\-]?)\s*([0-9]{4})\b/i
@@ -3343,10 +3350,28 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
   }
   const effectiveLast4 = matchedSavedCard?.last4 || cardLast4;
 
-  const cleanedForAmounts = combined.replace(
-    /(?:fuel\s*surcharge|surcharge\s*waiver|late\s*(?:payment\s*)?fee|annual\s*fee|joining\s*fee|gst|igst|reward\s*points?|cashback|save\s*up\s*to)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?/gi,
-    ' '
-  );
+  const cleanedForAmounts = combined
+    .replace(/\b(?:over\s*)?(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?\s*(?:cr|crore|crores|lakh|lakhs)\b/gi, ' ')
+    .replace(
+      /(?:fuel\s*surcharge|surcharge\s*waiver|late\s*(?:payment\s*)?fee|annual\s*fee|joining\s*fee|gst|igst|reward\s*points?|cashback|save\s*up\s*to)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*[0-9,]+(?:\.[0-9]+)?/gi,
+      ' '
+    );
+
+  // CRED amount paid & CRED Protect statement table amount
+  let credAmount = 0;
+  if (isCredEmail) {
+    const credPaidMatch = cleanedForAmounts.match(
+      /amount\s*paid\s*(?:\((?:in\s*)?(?:₹|rs\.?|inr)\))?\s*(?:[:\-]+\s*)?(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+    );
+    const credProtectStmtMatch = cleanedForAmounts.match(
+      /latest\s*statement\s*detected[\s\S]{0,140}?\b\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+,?\s*20\d{2}\s+(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+    );
+    credAmount = credPaidMatch
+      ? Number(credPaidMatch[1].replace(/,/g, ''))
+      : credProtectStmtMatch
+      ? Number(credProtectStmtMatch[1].replace(/,/g, ''))
+      : 0;
+  }
 
   const totalLabelMatch = cleanedForAmounts.match(
     /(?:total\s*(?:amount\s*)?due|total\s*outstanding|net\s*amount\s*due|total\s*payment\s*due|statement\s*(?:amount|balance|total)|current\s*total\s*due|bill\s*amount)\s*(?:\((?:in\s*)?(?:₹|rs\.?|inr)\))?\s*(?:[:\-*]+\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?|inr))\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
@@ -3358,9 +3383,9 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
 
   let tableTotal = 0;
   let tableMin = 0;
-  if (!totalLabelMatch) {
+  if (!totalLabelMatch && credAmount <= 0) {
     const tableBlockMatch = cleanedForAmounts.match(
-      /total\s*(?:amount\s*)?due[\s\S]{0,160}?(?:minimum\s*(?:amount\s*)?due|due\s*date)[\s\S]{0,220}/i
+      /total\s*(?:amount\s*)?due[\s\S]{0,180}?(?:minimum\s*(?:amount\s*)?due|due\s*date)[\s\S]{0,240}/i
     );
     if (tableBlockMatch) {
       let nums = [...tableBlockMatch[0].matchAll(/(?:₹|rs\.?|inr)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/gi)]
@@ -3380,9 +3405,12 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
     }
   }
 
-  let statementAmount = totalLabelMatch
-    ? Number(totalLabelMatch[1].replace(/,/g, ''))
-    : tableTotal;
+  let statementAmount =
+    credAmount > 0
+      ? credAmount
+      : totalLabelMatch
+      ? Number(totalLabelMatch[1].replace(/,/g, ''))
+      : tableTotal;
   let minimumDue = minMatch ? Number(minMatch[1].replace(/,/g, '')) : tableMin;
 
   if (Number.isNaN(statementAmount) || statementAmount < 100 || statementAmount > 2500000) {
@@ -3407,6 +3435,7 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
     if (/amazon\s*pay\s*icici/i.test(combined)) cardHint = 'Amazon Pay ICICI';
     else if (/flipkart\s*axis/i.test(combined)) cardHint = 'Flipkart Axis';
     else if (/swiggy\s*hdfc/i.test(combined)) cardHint = 'Swiggy HDFC';
+    else if (/idfc/i.test(combined)) cardHint = 'IDFC Credit Card';
     else if (/icici/i.test(combined) || /icici/i.test(from)) cardHint = 'ICICI Credit Card';
     else if (/hdfc/i.test(combined) || /hdfc/i.test(from)) cardHint = 'HDFC Credit Card';
     else if (/axis/i.test(combined) || /axis/i.test(from)) cardHint = 'Axis Credit Card';
@@ -3421,10 +3450,17 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
       : new Date().toISOString().slice(0, 10);
 
   let billingMonth = dateIso.slice(0, 7);
+  const credStmtDateMatch = combined.match(
+    /latest\s*statement\s*detected[\s\S]{0,80}?(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*,?\s*(20\d{2})?/i
+  );
   const stmtMonthMatch = combined.match(
     /(?:statement\s*(?:for(?:\s*the\s*month\s*of)?|period|month)|bill\s*for)\s*[:\-]?\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:\s*['\-,\s]*(\d{2,4}))?/i
   );
-  if (stmtMonthMatch) {
+  if (credStmtDateMatch) {
+    const mm = FULL_MONTH_MAP[credStmtDateMatch[2].toLowerCase()];
+    const yr = credStmtDateMatch[3] || dateIso.slice(0, 4);
+    if (mm) billingMonth = `${yr}-${mm}`;
+  } else if (stmtMonthMatch) {
     const mm = FULL_MONTH_MAP[stmtMonthMatch[1].toLowerCase()];
     let yr = dateIso.slice(0, 4);
     if (stmtMonthMatch[2]) {
@@ -3446,7 +3482,16 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
   const dueWordMatch = combined.match(
     /due\s*(?:date|by|on)\s*[:\-]?\s*(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*,?\s*(20\d{2})/i
   );
-  if (dueIsoMatch) {
+  const credPayDateMatch = isCredPayment
+    ? combined.match(
+        /payment\s*date\s*[:\-]?\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2}),?\s*(20\d{2})/i
+      )
+    : null;
+  if (credPayDateMatch) {
+    const mStr = FULL_MONTH_MAP[credPayDateMatch[1].toLowerCase()] || '01';
+    const dStr = String(Number(credPayDateMatch[2])).padStart(2, '0');
+    dueDate = `${credPayDateMatch[3]}-${mStr}-${dStr}`;
+  } else if (dueIsoMatch) {
     dueDate = dueIsoMatch[1];
   } else if (dueDmyMatch) {
     dueDate = `${dueDmyMatch[3]}-${dueDmyMatch[2]}-${dueDmyMatch[1]}`;
@@ -3470,8 +3515,152 @@ export function parseGmailCreditCardBill(email, savedCards = []) {
     statementAmount,
     minimumDue,
     amountInPdf,
+    isPaid: isCredPayment,
+    paymentSource: isCredEmail ? 'CRED' : 'Bank Statement',
     billingMonth,
     dueDate,
     subject: subject.replace(/^(re|fwd):\s*/i, '').trim().slice(0, 72),
   };
+}
+
+function getCcIdentityKey(billOrCand) {
+  const last4 = String(billOrCand?.cardLast4 || '').trim();
+  if (/^\d{4}$/.test(last4)) return `last4:${last4}`;
+  const savedId = billOrCand?.matchedSavedCardId || billOrCand?.savedCardId;
+  if (savedId) return `saved:${String(savedId)}`;
+  const rawName = String(billOrCand?.cardName || billOrCand?.cardHint || '').replace(/\(••\d{4}\)/g, '');
+  return `name:${normalizeName(rawName) || 'card'}`;
+}
+
+function selectActiveCycleBills(creditCardBills = []) {
+  const byCard = new Map();
+  for (const b of creditCardBills) {
+    if (!b || b.deletedAt) continue;
+    const key = getCcIdentityKey(b);
+    const prev = byCard.get(key);
+    if (!prev) {
+      byCard.set(key, b);
+      continue;
+    }
+    const prevMonth = String(prev.billingMonth || '');
+    const currMonth = String(b.billingMonth || '');
+    if (currMonth > prevMonth) {
+      byCard.set(key, b);
+    } else if (currMonth === prevMonth) {
+      const prevAmt = Number(prev.statementAmount) || 0;
+      const currAmt = Number(b.statementAmount) || 0;
+      if (currAmt > 0 && prevAmt === 0) {
+        byCard.set(key, b);
+      } else if (currAmt === prevAmt && b.isPaid && !prev.isPaid) {
+        byCard.set(key, b);
+      } else if (currAmt > prevAmt) {
+        byCard.set(key, b);
+      }
+    }
+  }
+  return [...byCard.values()];
+}
+
+/**
+ * Deduplicate Gmail CC statement / CRED payment candidates against each other (merging
+ * same card + same billingMonth, preferring real amount > ₹0 PDF placeholders and propagating isPaid)
+ * and against existing ledger creditCardBills (returning upgrade targets instead of duplicates).
+ */
+export function deduplicateCreditCardCandidates(candidates = [], existingBills = []) {
+  const mergedMap = new Map();
+
+  for (const c of candidates) {
+    if (!c) continue;
+    const cardKey = getCcIdentityKey(c);
+    const cycleKey = `${cardKey}|${c.billingMonth || ''}`;
+    const existing = mergedMap.get(cycleKey);
+    if (!existing) {
+      mergedMap.set(cycleKey, { ...c });
+      continue;
+    }
+    // Prefer real statementAmount > 0 over PDF-only ₹0 placeholder
+    const keepNewAmt = (c.statementAmount || 0) > 0 && ((existing.statementAmount || 0) === 0 || (c.isPaid && !existing.isPaid));
+    const best = keepNewAmt ? { ...c } : { ...existing };
+    best.isPaid = Boolean(existing.isPaid || c.isPaid);
+    if (!best.cardLast4) best.cardLast4 = existing.cardLast4 || c.cardLast4;
+    if (!best.matchedSavedCardId) best.matchedSavedCardId = existing.matchedSavedCardId || c.matchedSavedCardId;
+    if (best.isPaid && (c.paymentSource === 'CRED' || existing.paymentSource === 'CRED')) {
+      best.paymentSource = 'CRED';
+    }
+    if ((best.statementAmount || 0) > 0) best.amountInPdf = false;
+    mergedMap.set(cycleKey, best);
+  }
+
+  const activeExisting = existingBills.filter((b) => b && !b.deletedAt);
+  const knownMsgIds = new Set(existingBills.map((b) => b?.sourceMessageId).filter(Boolean));
+  const results = [];
+
+  for (const cand of mergedMap.values()) {
+    if (cand.sourceMessageId && knownMsgIds.has(cand.sourceMessageId)) {
+      continue;
+    }
+    const candKey = getCcIdentityKey(cand);
+    const matchingExisting = activeExisting.find(
+      (b) => getCcIdentityKey(b) === candKey && String(b.billingMonth || '') === String(cand.billingMonth || '')
+    );
+
+    if (matchingExisting) {
+      const exAmt = Number(matchingExisting.statementAmount) || 0;
+      const candAmt = Number(cand.statementAmount) || 0;
+      const needsAmtUpgrade = exAmt === 0 && candAmt > 0;
+      const needsPaidUpgrade = !matchingExisting.isPaid && Boolean(cand.isPaid);
+      if (needsAmtUpgrade || needsPaidUpgrade) {
+        results.push({
+          ...cand,
+          existingBillIdToUpdate: matchingExisting.id,
+        });
+      }
+      // Otherwise skip — this card + billingMonth is already accurately tracked!
+      continue;
+    }
+
+    results.push(cand);
+  }
+
+  return results;
+}
+
+/**
+ * Find redundant duplicate (same card + billingMonth) and ₹0 auto-imported placeholder bill IDs
+ * so the user can clean stale duplicates in one click.
+ */
+export function findDuplicateCreditCardBillIds(creditCardBills = []) {
+  const active = creditCardBills.filter((b) => b && !b.deletedAt);
+  const byCycle = new Map();
+  const toDelete = [];
+
+  for (const b of active) {
+    const cycleKey = `${getCcIdentityKey(b)}|${b.billingMonth || ''}`;
+    const list = byCycle.get(cycleKey) || [];
+    list.push(b);
+    byCycle.set(cycleKey, list);
+  }
+
+  for (const list of byCycle.values()) {
+    // Score each row: non-zero amount > 0 first, paid status, higher amount, non-zero friend share
+    const ranked = [...list].sort((a, b) => {
+      const aHas = (Number(a.statementAmount) || 0) > 0 ? 1 : 0;
+      const bHas = (Number(b.statementAmount) || 0) > 0 ? 1 : 0;
+      if (bHas !== aHas) return bHas - aHas;
+      if (Boolean(b.isPaid) !== Boolean(a.isPaid)) return Number(Boolean(b.isPaid)) - Number(Boolean(a.isPaid));
+      const amtDiff = (Number(b.statementAmount) || 0) - (Number(a.statementAmount) || 0);
+      if (amtDiff !== 0) return amtDiff;
+      return String(b.updatedAt || b.id).localeCompare(String(a.updatedAt || a.id));
+    });
+
+    const keeper = ranked[0];
+    if (keeper && (Number(keeper.statementAmount) || 0) === 0 && keeper.sourceMessageId) {
+      toDelete.push(keeper.id);
+    }
+    for (let i = 1; i < ranked.length; i += 1) {
+      toDelete.push(ranked[i].id);
+    }
+  }
+
+  return toDelete;
 }

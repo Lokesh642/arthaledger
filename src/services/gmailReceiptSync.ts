@@ -1,4 +1,5 @@
 import {
+  deduplicateCreditCardCandidates,
   deduplicateImportedTransactions,
   parseGmailCreditCardBill,
   parseGmailReceiptMessage,
@@ -283,8 +284,8 @@ export async function scanGmailCreditCardStatements(
     .filter((d) => /^\d{4}$/.test(d));
   const query =
     last4Terms.length > 0
-      ? `-in:trash -in:spam ((${last4Terms.join(' OR ')}) OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill")) (statement OR "amount due" OR "card" OR "bill")`
-      : `-in:trash -in:spam subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill")`;
+      ? `-in:trash -in:spam ((${last4Terms.join(' OR ')}) OR from:cred.club OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill" OR "credit card bill")) (statement OR "amount due" OR "card" OR "bill" OR cred)`
+      : `-in:trash -in:spam (from:cred.club OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill" OR "credit card bill"))`;
 
   const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
   listUrl.searchParams.set('q', query);
@@ -356,7 +357,12 @@ export async function scanGmailCreditCardStatements(
       if (c) results.push(c);
     }
   }
-  // If user configured saved cards, prioritize matched cards first
-  results.sort((a, b) => Number(Boolean(b.matchedSavedCardId)) - Number(Boolean(a.matchedSavedCardId)));
-  return results;
+  const deduped = deduplicateCreditCardCandidates(results, existingLedger.creditCardBills || []);
+  // Prioritize real extracted amounts & matched saved cards first
+  deduped.sort(
+    (a, b) =>
+      Number(b.statementAmount > 0) - Number(a.statementAmount > 0) ||
+      Number(Boolean(b.matchedSavedCardId)) - Number(Boolean(a.matchedSavedCardId))
+  );
+  return deduped;
 }

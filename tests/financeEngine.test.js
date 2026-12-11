@@ -21,7 +21,9 @@ import {
   computeRemainingMonths,
   computeSubTaskProgress,
   computeUpcomingDueDates,
+  deduplicateCreditCardCandidates,
   deduplicateImportedTransactions,
+  findDuplicateCreditCardBillIds,
   formatMonthLabel,
   GRAMS_PER_POUN,
   mergeLedgers,
@@ -849,6 +851,123 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(report.goals.collisions[0].status, 'crunch');
     assert.ok(report.stability.nextActions.length >= 2);
     assert.ok(report.suggestions.some((s) => s.id.startsWith('goal-collision-')));
+  });
+
+  it('parses CRED credit card payment confirmations, strips promo crore noise, and deduplicates PDF-only placeholders', () => {
+    const savedCards = [
+      { id: 'sc-7004', cardName: 'Amazon Pay ICICI', bankName: 'ICICI', last4: '7004' },
+      { id: 'sc-5457', cardName: 'HDFC MoneyBack', bankName: 'HDFC', last4: '5457' },
+    ];
+
+    const credIcici = parseGmailCreditCardBill(
+      {
+        id: 'cred-msg-1',
+        from: 'CRED <protect@cred.club>',
+        subject: 'your credit card bill payment was successful',
+        bodyText:
+          'LOKESH, here is your payment confirmation Your credit card payment was successful in 4.8 seconds ICICI Bank •••• 7004 payment details amount paid ₹17,199.74 payment date Nov 30, 2026 credited to card Nov 30, 2026 CRED PROTECT Active latest statement detected bill amount 15th November, 2026 17,199.74 CRED protect detected over ₹809cr in extra charges',
+        dateIso: '2026-11-30',
+      },
+      savedCards
+    );
+    assert.ok(credIcici);
+    assert.equal(credIcici.cardLast4, '7004');
+    assert.equal(credIcici.matchedSavedCardId, 'sc-7004');
+    assert.equal(credIcici.statementAmount, 17199.74);
+    assert.equal(credIcici.billingMonth, '2026-11');
+    assert.equal(credIcici.dueDate, '2026-11-30');
+    assert.equal(credIcici.isPaid, true);
+    assert.equal(credIcici.paymentSource, 'CRED');
+
+    const credHdfc = parseGmailCreditCardBill(
+      {
+        id: 'cred-msg-2',
+        from: 'CRED <protect@cred.club>',
+        subject: 'your credit card bill payment was successful',
+        bodyText:
+          'HDFC Bank •••• 5457 amount paid ₹1,862.00 payment date Nov 30, 2026 latest statement detected bill amount 22nd November, 2026 1,862.00 CRED protect detected over ₹821cr',
+        dateIso: '2026-11-30',
+      },
+      savedCards
+    );
+    assert.ok(credHdfc);
+    assert.equal(credHdfc.cardLast4, '5457');
+    assert.equal(credHdfc.statementAmount, 1862);
+    assert.equal(credHdfc.billingMonth, '2026-11');
+    assert.equal(credHdfc.isPaid, true);
+
+    // Ensure CRED CC payment never leaks into Spend receipts
+    assert.equal(
+      parseGmailReceiptMessage({
+        id: 'cred-msg-1',
+        from: 'CRED <protect@cred.club>',
+        subject: 'your credit card bill payment was successful',
+        bodyText: 'ICICI Bank •••• 7004 amount paid ₹17,199.74 via UPI',
+        dateIso: '2026-11-30',
+      }),
+      null
+    );
+
+    // Merge PDF-only ₹0 ICICI email + CRED ₹17,199.74 email into ONE bill, upgrading existing ₹0 placeholder
+    const pdfOnlyIcici = parseGmailCreditCardBill(
+      {
+        id: 'bank-pdf-icici',
+        from: 'estatement@icicibank.com',
+        subject: 'Amazon Pay ICICI Statement for November 2026 - •••• 7004',
+        bodyText: 'Please open attached password-protected PDF statement.',
+        dateIso: '2026-11-16',
+      },
+      savedCards
+    );
+    assert.equal(pdfOnlyIcici.statementAmount, 0);
+    assert.equal(pdfOnlyIcici.amountInPdf, true);
+
+    const dedupedBatch = deduplicateCreditCardCandidates([pdfOnlyIcici, credIcici, credHdfc], [
+      {
+        id: 'existing-zero-7004',
+        cardName: 'Amazon Pay ICICI',
+        cardLast4: '7004',
+        statementAmount: 0,
+        billingMonth: '2026-11',
+        isPaid: false,
+        sourceMessageId: 'older-pdf-7004',
+      },
+      {
+        id: 'existing-paid-5457',
+        cardName: 'HDFC MoneyBack',
+        savedCardId: 'sc-5457',
+        cardLast4: '5457',
+        statementAmount: 1862,
+        billingMonth: '2026-11',
+        isPaid: true,
+        sourceMessageId: 'older-cred-5457',
+      },
+    ]);
+    // 5457 is already accurately tracked (skipped); 7004 merged to CRED ₹17,199.74 & targets existing row update
+    assert.equal(dedupedBatch.length, 1);
+    assert.equal(dedupedBatch[0].statementAmount, 17199.74);
+    assert.equal(dedupedBatch[0].isPaid, true);
+    assert.equal(dedupedBatch[0].existingBillIdToUpdate, 'existing-zero-7004');
+
+    // Duplicate cleaner removes ₹0 placeholders and redundant same-card same-month rows
+    const dupIds = findDuplicateCreditCardBillIds([
+      { id: 'b1', cardName: 'HDFC', cardLast4: '0079', statementAmount: 0, billingMonth: '2026-11', sourceMessageId: 'm1' },
+      { id: 'b2', cardName: 'ICICI', cardLast4: '7004', statementAmount: 0, billingMonth: '2026-11', sourceMessageId: 'm2' },
+      { id: 'b3', cardName: 'ICICI', cardLast4: '7004', statementAmount: 17199.74, billingMonth: '2026-11', isPaid: true },
+      { id: 'b4', cardName: 'ICICI', cardLast4: '7004', statementAmount: 17199.74, billingMonth: '2026-11', isPaid: false },
+    ]);
+    assert.equal(dupIds.length, 3);
+    assert.ok(!dupIds.includes('b3'));
+
+    // Multi-month paid + current statements do not double-count in monthly liabilities
+    const multiMonthReport = computeFinancialReport({
+      profile: { userName: 'Loki', monthlyIncome: 100000, liquidSavings: 100000 },
+      creditCardBills: [
+        { id: 'old-nov', cardName: 'ICICI', cardLast4: '7004', statementAmount: 17199.74, billingMonth: '2026-11', isPaid: true },
+        { id: 'curr-dec', cardName: 'ICICI', cardLast4: '7004', statementAmount: 9400, billingMonth: '2026-12', isPaid: false },
+      ],
+    });
+    assert.equal(multiMonthReport.liabilities.ccBillsTotal, 9400);
   });
 });
 

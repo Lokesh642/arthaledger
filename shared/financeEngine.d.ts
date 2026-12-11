@@ -296,6 +296,9 @@ export interface ParsedCreditCardBillCandidate {
   statementAmount: number;
   minimumDue: number;
   amountInPdf?: boolean;
+  isPaid?: boolean;
+  paymentSource?: string;
+  existingBillIdToUpdate?: string;
   billingMonth: string;
   dueDate: string;
   subject: string;
@@ -453,6 +456,11 @@ export function parseGmailCreditCardBill(
   },
   savedCards?: any[]
 ): ParsedCreditCardBillCandidate | null;
+export function deduplicateCreditCardCandidates(
+  candidates: ParsedCreditCardBillCandidate[],
+  existingBills?: any[]
+): ParsedCreditCardBillCandidate[];
+export function findDuplicateCreditCardBillIds(creditCardBills?: any[]): string[];
 export function computeLoanPrincipalRemaining(loan: any, refDate?: Date): number;
 export function toMonthlyPremium(
   amount: number,
