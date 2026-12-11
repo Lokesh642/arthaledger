@@ -252,6 +252,8 @@ export interface Ledger {
     updatedAt?: string;
     gmailLastSyncedAt?: string;
     gmailScannedCount?: number;
+    ccGmailLastSyncedAt?: string;
+    ccGmailScannedCount?: number;
     smsLastSyncedAt?: string;
     smsScannedCount?: number;
   };

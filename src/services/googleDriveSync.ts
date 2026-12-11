@@ -392,7 +392,28 @@ async function findOrCreateFolder(accessToken: string): Promise<string> {
   return created.id;
 }
 
-async function findLedgerFile(accessToken: string): Promise<{ id: string; modifiedTime: string } | null> {
+async function findLedgerFile(
+  accessToken: string,
+  cachedFileId?: string
+): Promise<{ id: string; modifiedTime: string } | null> {
+  if (cachedFileId) {
+    try {
+      const fastRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+          cachedFileId
+        )}?fields=id,name,modifiedTime,trashed`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (fastRes.ok) {
+        const meta = await fastRes.json();
+        if (meta?.id && !meta.trashed) {
+          return { id: meta.id, modifiedTime: meta.modifiedTime };
+        }
+      }
+    } catch {
+      // fall through to folder search
+    }
+  }
   const q = encodeURIComponent(`name = '${DRIVE_FILE_NAME}' and trashed = false`);
   const res = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime)&spaces=drive`,
@@ -464,7 +485,7 @@ export async function syncLedgerWithDrive(
   direction: 'auto' | 'push' | 'pull' = 'auto'
 ): Promise<SyncOutcome> {
   const auth = await ensureValidAccessToken();
-  const remoteFile = await findLedgerFile(auth.accessToken);
+  const remoteFile = await findLedgerFile(auth.accessToken, auth.driveFileId);
   const nowIso = new Date().toISOString();
 
   if (!remoteFile) {

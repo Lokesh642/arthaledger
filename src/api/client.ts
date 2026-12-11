@@ -14,6 +14,11 @@ export interface LedgerResponse {
 }
 
 export const api = {
+  setActiveReportMonth: (month?: string): void => localLedgerStore.setActiveReportMonth(month),
+
+  stampCcGmailSync: async (syncedAt: string, scannedCount: number): Promise<LedgerResponse> =>
+    localLedgerStore.stampCcGmailSync(syncedAt, scannedCount),
+
   getLedger: async (month?: string): Promise<LedgerResponse> =>
     localLedgerStore.getLedger(month),
 

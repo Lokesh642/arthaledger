@@ -273,45 +273,79 @@ export async function syncGmailInboxReceipts(
   };
 }
 
+export interface CcScanResult {
+  candidates: ParsedCreditCardBillCandidate[];
+  mode: 'full' | 'recent';
+  isHistoricalInitialSync: boolean;
+  scannedEmails: number;
+  syncedAt: string;
+}
+
 export async function scanGmailCreditCardStatements(
   existingLedger: Ledger,
-  maxMessages = 80
-): Promise<ParsedCreditCardBillCandidate[]> {
+  options: { mode?: 'auto' | 'full' | 'recent'; maxMessages?: number } | number = {}
+): Promise<CcScanResult> {
+  const opts = typeof options === 'number' ? { maxMessages: options } : options;
+  const hasPrevSync = Boolean(existingLedger.meta?.ccGmailLastSyncedAt);
+  const mode: 'full' | 'recent' =
+    opts.mode && opts.mode !== 'auto' ? opts.mode : hasPrevSync ? 'recent' : 'full';
+  const isHistoricalInitialSync = mode === 'full';
+  const maxMessages = opts.maxMessages || (mode === 'full' ? 350 : 120);
+
   let auth = await ensureValidAccessToken();
   const savedCards = (existingLedger.savedCreditCards || []).filter((c) => !c.deletedAt);
   const last4Terms = savedCards
     .map((c) => String(c.last4 || '').trim())
     .filter((d) => /^\d{4}$/.test(d));
-  const query =
+
+  const baseFilter =
     last4Terms.length > 0
-      ? `-in:trash -in:spam ((${last4Terms.join(' OR ')}) OR from:cred.club OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill" OR "credit card bill")) (statement OR "amount due" OR "card" OR "bill" OR cred)`
-      : `-in:trash -in:spam (from:cred.club OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "card bill" OR "credit card bill"))`;
+      ? `((from:cred.club (payment OR bill OR statement OR confirmation)) OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "minimum due" OR "card bill" OR "credit card bill" OR "bill payment") OR ((${last4Terms.join(
+          ' OR '
+        )}) ("amount due" OR "total due" OR "statement" OR "cred" OR "bill payment")))`
+      : `(from:cred.club (payment OR bill OR statement OR confirmation) OR subject:(statement OR "e-statement" OR "estatement" OR "amount due" OR "minimum due" OR "card bill" OR "credit card bill" OR "bill payment"))`;
 
-  const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
-  listUrl.searchParams.set('q', query);
-  listUrl.searchParams.set('maxResults', String(maxMessages));
-
-  let listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
-  if (listRes.status === 403 || listRes.status === 401) {
-    auth = await connectGoogleDrive(true);
-    listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
-  }
-  if (!listRes.ok) {
-    const errText = await listRes.text();
-    throw new Error(`Gmail card statement search failed (${listRes.status}): ${errText}`);
+  let query = `-in:trash -in:spam ${baseFilter} -subject:(OTP OR "transaction alert")`;
+  if (mode === 'recent' && existingLedger.meta?.ccGmailLastSyncedAt) {
+    const epoch = Math.floor(Date.parse(existingLedger.meta.ccGmailLastSyncedAt) / 1000) - 86400;
+    if (epoch > 0) {
+      query = `${query} after:${epoch}`;
+    }
   }
 
-  const listJson = await listRes.json();
-  const msgs = Array.isArray(listJson.messages) ? listJson.messages : [];
+  const messageIds: string[] = [];
+  let pageToken: string | undefined;
+  do {
+    const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
+    listUrl.searchParams.set('q', query);
+    listUrl.searchParams.set('maxResults', '100');
+    if (pageToken) listUrl.searchParams.set('pageToken', pageToken);
+
+    let listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
+    if (listRes.status === 403 || listRes.status === 401) {
+      auth = await connectGoogleDrive(true);
+      listRes = await gmailFetch(listUrl.toString(), auth.accessToken);
+    }
+    if (!listRes.ok) {
+      const errText = await listRes.text();
+      throw new Error(`Gmail card statement search failed (${listRes.status}): ${errText}`);
+    }
+
+    const listJson = await listRes.json();
+    const msgs = Array.isArray(listJson.messages) ? listJson.messages : [];
+    for (const m of msgs) {
+      if (m.id) messageIds.push(m.id);
+    }
+    pageToken = listJson.nextPageToken;
+  } while (pageToken && messageIds.length < maxMessages);
+
   const knownBillIds = new Set(
     (existingLedger.creditCardBills || [])
       .map((b) => b.sourceMessageId)
       .filter((x): x is string => Boolean(x))
   );
 
-  const toFetch = msgs
-    .map((m: { id?: string }) => m.id)
-    .filter((id: string | undefined): id is string => Boolean(id && !knownBillIds.has(id)));
+  const toFetch = messageIds.filter((id) => !knownBillIds.has(id));
 
   const results: ParsedCreditCardBillCandidate[] = [];
   const BATCH_SIZE = 10;
@@ -357,12 +391,27 @@ export async function scanGmailCreditCardStatements(
       if (c) results.push(c);
     }
   }
-  const deduped = deduplicateCreditCardCandidates(results, existingLedger.creditCardBills || []);
-  // Prioritize real extracted amounts & matched saved cards first
+
+  const deduped = deduplicateCreditCardCandidates(results, existingLedger.creditCardBills || []).map(
+    (c) => ({
+      ...c,
+      // Historical scan marks all discovered past bills Paid; going forward marks Unpaid for manual checkoff
+      isPaid: isHistoricalInitialSync ? true : false,
+    })
+  );
+
   deduped.sort(
     (a, b) =>
       Number(b.statementAmount > 0) - Number(a.statementAmount > 0) ||
-      Number(Boolean(b.matchedSavedCardId)) - Number(Boolean(a.matchedSavedCardId))
+      Number(Boolean(b.matchedSavedCardId)) - Number(Boolean(a.matchedSavedCardId)) ||
+      String(b.billingMonth || '').localeCompare(String(a.billingMonth || ''))
   );
-  return deduped;
+
+  return {
+    candidates: deduped,
+    mode,
+    isHistoricalInitialSync,
+    scannedEmails: toFetch.length,
+    syncedAt: new Date().toISOString(),
+  };
 }

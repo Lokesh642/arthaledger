@@ -32,6 +32,7 @@ interface Props {
     patch: Partial<T>
   ) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
+  onRefreshReport?: () => Promise<void>;
 }
 
 const ALLOC_COLORS: Record<string, string> = {
@@ -52,6 +53,7 @@ export const InvestmentsTab: React.FC<Props> = ({
   onAdd,
   onUpdate,
   onDelete,
+  onRefreshReport,
 }) => {
   const { savingsAndInvestments, cashflow, goals: goalsSummary } = report;
   const activeTheme: AnimeThemeId = ANIME_THEMES.some((t) => t.id === ledger.profile.animeTheme)
@@ -73,6 +75,13 @@ export const InvestmentsTab: React.FC<Props> = ({
   );
   const [goalDraft, setGoalDraft] = useState(String(ledger.profile.monthlySavingsGoal));
   const [runwayDraft, setRunwayDraft] = useState(String(ledger.profile.targetEmergencyMonths || 6));
+
+  useEffect(() => {
+    setSalaryDraft(String(ledger.profile.monthlySalary ?? ledger.profile.monthlyIncome ?? 0));
+    setOtherIncDraft(String(ledger.profile.otherMonthlyIncome ?? 0));
+    setGoalDraft(String(ledger.profile.monthlySavingsGoal));
+    setRunwayDraft(String(ledger.profile.targetEmergencyMonths || 6));
+  }, [ledger.profile]);
 
   const [savForm, setSavForm] = useState({
     accountName: '',
@@ -107,11 +116,14 @@ export const InvestmentsTab: React.FC<Props> = ({
 
   useEffect(() => {
     fetchLiveMetalRates(false)
-      .then((r) => setLiveRates(r))
+      .then((r) => {
+        setLiveRates(r);
+        onRefreshReport?.();
+      })
       .catch(() => {
         // silent background fallback to cached rates
       });
-  }, []);
+  }, [onRefreshReport]);
 
   const [goalForm, setGoalForm] = useState({
     title: '',
@@ -630,13 +642,24 @@ export const InvestmentsTab: React.FC<Props> = ({
         ) : (
           <div className="two-col-grid">
             {activeGoals.map((goal) => {
+              const hasLinkedGold = goal.subTasks?.some((t) => t.linkWealthGold);
+              const linkedGoldVal =
+                hasLinkedGold && savingsAndInvestments.goldTotalGrams > 0
+                  ? Math.round(
+                      savingsAndInvestments.assetAllocation['Gold / SGB'] || 0
+                    )
+                  : 0;
+              const effectiveSaved = Math.min(
+                goal.targetAmount > 0 ? goal.targetAmount : Infinity,
+                goal.savedAmount + linkedGoldVal
+              );
               const pct =
                 goal.targetAmount > 0
-                  ? Math.min(100, (goal.savedAmount / goal.targetAmount) * 100)
+                  ? Math.min(100, (effectiveSaved / goal.targetAmount) * 100)
                   : goal.subTasks?.length
                   ? (goal.subTasks.filter((t) => t.completed).length / goal.subTasks.length) * 100
                   : 0;
-              const gap = Math.max(0, goal.targetAmount - goal.savedAmount);
+              const gap = Math.max(0, goal.targetAmount - effectiveSaved);
               const estMonths =
                 gap > 0 && cashflow.unallocatedMonthlySurplus > 500
                   ? Math.ceil(gap / cashflow.unallocatedMonthlySurplus)
@@ -670,7 +693,10 @@ export const InvestmentsTab: React.FC<Props> = ({
                   </div>
 
                   <div className="pillar-labels tabular" style={{ fontSize: '0.86rem' }}>
-                    <span>Saved: {formatINR(goal.savedAmount)}</span>
+                    <span>
+                      Saved: {formatINR(effectiveSaved)}
+                      {linkedGoldVal > 0 ? ` (incl. ${formatINR(linkedGoldVal)} Gold)` : ''}
+                    </span>
                     <strong>Target: {formatINR(goal.targetAmount)}</strong>
                   </div>
 

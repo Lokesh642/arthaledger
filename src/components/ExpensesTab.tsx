@@ -1,29 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bike,
-  ClipboardPaste,
   Fuel,
   Gauge,
   Mail,
   MapPin,
-  MessageSquareText,
   Pencil,
   Plus,
   RefreshCw,
   ShoppingBag,
   Sliders,
   Trash2,
-  Upload,
   Utensils,
   Wrench,
 } from 'lucide-react';
 import { computeOtherExpensesSummary, formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import { connectGoogleDrive } from '../services/googleDriveSync';
 import { syncGmailInboxReceipts, type GmailSyncProgress } from '../services/gmailReceiptSync';
-import {
-  isAndroidNativeApp,
-  parseAndDedupSmsContent,
-} from '../services/smsReceiptSync';
 import type {
   CollectionName,
   FinancialReport,
@@ -90,9 +83,6 @@ export const ExpensesTab: React.FC<Props> = ({
   const [gmailProgress, setGmailProgress] = useState<GmailSyncProgress | null>(null);
   const [gmailStatus, setGmailStatus] = useState<string | null>(null);
   const [gmailError, setGmailError] = useState<string | null>(null);
-  const [showSmsPaste, setShowSmsPaste] = useState(false);
-  const [smsPasteDraft, setSmsPasteDraft] = useState('');
-  const isAndroidApk = isAndroidNativeApp();
 
   const [budgetDraft, setBudgetDraft] = useState({
     quickCommerce: String(ledger.profile.categoryBudgets?.quickCommerce || 4500),
@@ -100,6 +90,15 @@ export const ExpensesTab: React.FC<Props> = ({
     travelAndTrips: String(ledger.profile.categoryBudgets?.travelAndTrips || 6000),
     nextServiceIntervalKm: String(ledger.profile.nextServiceIntervalKm || 3500),
   });
+
+  useEffect(() => {
+    setBudgetDraft({
+      quickCommerce: String(ledger.profile.categoryBudgets?.quickCommerce || 4500),
+      bikeAndFuel: String(ledger.profile.categoryBudgets?.bikeAndFuel || 5500),
+      travelAndTrips: String(ledger.profile.categoryBudgets?.travelAndTrips || 6000),
+      nextServiceIntervalKm: String(ledger.profile.nextServiceIntervalKm || 3500),
+    });
+  }, [ledger.profile]);
 
   const [form, setForm] = useState({
     title: '',
@@ -214,162 +213,57 @@ export const ExpensesTab: React.FC<Props> = ({
     }
   };
 
-  const handleImportSmsRaw = async (rawContent: string, sourceLabel: string) => {
-    const res = parseAndDedupSmsContent(rawContent, ledger);
-    await onGmailImport({
-      uniqueQuickCommerce: res.uniqueQuickCommerce,
-      uniqueOtherExpenses: res.uniqueOtherExpenses,
-      skippedDuplicates: res.skippedDuplicates,
-      scannedEmails: 0,
-      totalMatched: ledger.meta?.gmailScannedCount || 0,
-      syncedAt: res.syncedAt,
-      source: 'sms',
-      smsTotalMatched: res.matchedSms,
-    });
-    const addedTotal = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
-    setGmailStatus(
-      `${sourceLabel}: Parsed ${res.matchedSms} alerts from ${res.scannedSms} messages, imported ${addedTotal} unique transactions, and skipped ${res.skippedDuplicates} duplicates via Txn ID & amount.`
-    );
-  };
-
-  const handlePasteSmsImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!smsPasteDraft.trim()) return;
-    await handleImportSmsRaw(smsPasteDraft, 'SMS Text Import');
-    setSmsPasteDraft('');
-    setShowSmsPaste(false);
-  };
-
-  const handlePasteFromClipboard = async () => {
-    try {
-      const clip = await navigator.clipboard.readText();
-      if (!clip?.trim()) {
-        setGmailError('Clipboard is empty. Copy a bank/UPI SMS first.');
-        return;
-      }
-      setGmailError(null);
-      setSmsPasteDraft((prev) => (prev.trim() ? `${prev}\n${clip.trim()}` : clip.trim()));
-      setShowSmsPaste(true);
-    } catch {
-      setGmailError('Could not read clipboard automatically — tap inside the SMS box and paste manually.');
-    }
-  };
-
-  const handleSmsFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setGmailBusy(true);
-      setGmailError(null);
-      const text = await file.text();
-      await handleImportSmsRaw(text, `SMS Backup (${file.name})`);
-      setShowSmsPaste(false);
-    } catch (err) {
-      setGmailError(err instanceof Error ? err.message : 'Failed to parse SMS file');
-    } finally {
-      setGmailBusy(false);
-      e.target.value = '';
-    }
-  };
-
   return (
     <div className="tab-stack">
-      {/* Gmail & Mobile SMS Auto-Sync Card */}
+      {/* Gmail Incremental Transaction Sync Card */}
       <section className="card dedup-banner">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <div className="title-with-icon">
             <Mail size={18} className="icon-emerald" />
             <div>
-              <h3>Gmail &amp; Mobile SMS Transaction Sync</h3>
+              <h3>Gmail Inbox Transaction Sync</h3>
               <p className="muted-sm">
                 Tracks Swiggy, Zomato, Zepto, Amazon, Flipkart, Myntra, Rapido, Ola &amp; UPI/Bank
-                debits while excluding credit card bills (e.g. Amazon Pay ICICI) and deduplicating
-                by Txn ID, Order ID &amp; amount.
+                debits while excluding credit card bills and deduplicating by Txn ID, Order ID &amp;
+                amount.
                 {ledger.meta?.gmailLastSyncedAt && (
-                  <> Gmail: {new Date(ledger.meta.gmailLastSyncedAt).toLocaleString()} ·</>
-                )}
-                {ledger.meta?.smsLastSyncedAt && (
-                  <> SMS: {new Date(ledger.meta.smsLastSyncedAt).toLocaleString()}</>
+                  <> Last synced: {new Date(ledger.meta.gmailLastSyncedAt).toLocaleString()}</>
                 )}
               </p>
             </div>
           </div>
           <div className="add-btn-group">
-            <button
-              type="button"
-              className="btn-primary-sm"
-              disabled={gmailBusy}
-              onClick={() => handleGmailSync('full')}
-            >
-              <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Scan Full Gmail
-            </button>
-            {ledger.meta?.gmailLastSyncedAt && (
-              <button
-                type="button"
-                className="btn-outline-sm"
-                disabled={gmailBusy}
-                onClick={() => handleGmailSync('recent')}
-              >
-                Sync New Emails
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-outline-sm"
-              disabled={gmailBusy}
-              onClick={() => setShowSmsPaste((v) => !v)}
-            >
-              <MessageSquareText size={13} />{' '}
-              {showSmsPaste ? 'Hide SMS Import' : 'Import Mobile SMS'}
-            </button>
-          </div>
-        </div>
-
-        {showSmsPaste && (
-          <form onSubmit={handlePasteSmsImport} className="modal-form" style={{ marginTop: 10 }}>
-            <p className="muted-xs" style={{ marginBottom: 6 }}>
-              {isAndroidApk
-                ? 'On Android: long-press any bank/UPI SMS in Messages → Share → Semmai, paste from clipboard, or upload an SMS Backup (.xml / .txt) file. No invasive SMS permission required.'
-                : 'Paste bank/UPI SMS lines below or upload an exported Android SMS Backup (.xml / .txt). Duplicates vs Gmail are automatically skipped via Txn ID + amount.'}
-            </p>
-            <textarea
-              rows={3}
-              placeholder="Paste bank/UPI SMS messages (one per line or blank-line separated)..."
-              value={smsPasteDraft}
-              onChange={(e) => setSmsPasteDraft(e.target.value)}
-            />
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'space-between',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {ledger.meta?.gmailLastSyncedAt ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  disabled={gmailBusy}
+                  onClick={() => handleGmailSync('recent')}
+                >
+                  <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Sync New Emails
+                </button>
                 <button
                   type="button"
                   className="btn-outline-sm"
-                  onClick={handlePasteFromClipboard}
+                  disabled={gmailBusy}
+                  onClick={() => handleGmailSync('full')}
                 >
-                  <ClipboardPaste size={13} /> Paste Clipboard
+                  Rescan Full History
                 </button>
-                <label className="btn-outline-sm" style={{ cursor: 'pointer', margin: 0 }}>
-                  <Upload size={13} /> Upload SMS XML / TXT
-                  <input
-                    type="file"
-                    accept=".xml,.txt,.csv"
-                    onChange={handleSmsFileUpload}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-              </div>
-              <button type="submit" className="btn-primary-sm" disabled={!smsPasteDraft.trim()}>
-                Import &amp; Deduplicate SMS
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn-primary-sm"
+                disabled={gmailBusy}
+                onClick={() => handleGmailSync('full')}
+              >
+                <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} /> Scan Full Gmail History
               </button>
-            </div>
-          </form>
-        )}
+            )}
+          </div>
+        </div>
 
         {gmailProgress && (
           <div className="pill-neutral tabular" style={{ marginTop: 4 }}>
@@ -386,23 +280,21 @@ export const ExpensesTab: React.FC<Props> = ({
         {gmailError && (
           <div className="inline-alert warning" style={{ marginTop: 8 }}>
             <span style={{ flex: 1 }}>{gmailError}</span>
-            {!/sms/i.test(gmailError) && (
-              <button
-                type="button"
-                className="btn-primary-sm"
-                onClick={async () => {
-                  try {
-                    await connectGoogleDrive(true);
-                    setGmailError(null);
-                    setGmailStatus('Gmail permission granted! Click Scan Full Gmail now.');
-                  } catch (e) {
-                    setGmailError(e instanceof Error ? e.message : 'Permission grant failed');
-                  }
-                }}
-              >
-                Grant Gmail Access
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn-primary-sm"
+              onClick={async () => {
+                try {
+                  await connectGoogleDrive(true);
+                  setGmailError(null);
+                  setGmailStatus('Gmail permission granted! Click Sync New Emails now.');
+                } catch (e) {
+                  setGmailError(e instanceof Error ? e.message : 'Permission grant failed');
+                }
+              }}
+            >
+              Grant Gmail Access
+            </button>
           </div>
         )}
       </section>

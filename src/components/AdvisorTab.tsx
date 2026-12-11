@@ -76,10 +76,10 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
       ? (liabilities.debtPayoffComparison.monthlyPrincipalReduction / cashflow.monthlyIncome) * 100
       : 0;
 
-  // Interactive Full 5-Pillar "What-If" Stability Simulator controls
-  const [cutQcPct, setCutQcPct] = useState(35);
-  const [extraDebtPay, setExtraDebtPay] = useState(5000);
-  const [boostSip, setBoostSip] = useState(5000);
+  // Interactive Full 5-Pillar "What-If" Stability Simulator controls (start at live baseline 0)
+  const [cutQcPct, setCutQcPct] = useState(0);
+  const [extraDebtPay, setExtraDebtPay] = useState(0);
+  const [boostSip, setBoostSip] = useState(0);
 
   const simulation = useMemo(() => {
     const income = Math.max(1, cashflow.monthlyIncome);
@@ -253,7 +253,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
           <CashflowAllocationBar
             income={cashflow.monthlyIncome}
             liabilities={liabilities.netMonthlyLiabilities}
-            sips={savingsAndInvestments.totalMonthlySip}
+            sips={savingsAndInvestments.totalMonthlySip + savingsAndInvestments.monthlySavingsContribution}
             quickCommerce={quickCommerce.totalSpend}
             otherExpenses={cashflow.otherExpensesSpend}
             surplus={cashflow.unallocatedMonthlySurplus}
@@ -690,10 +690,37 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             <div>
               <h2>“What-If” Full 5-Pillar Stability Simulator</h2>
               <p className="muted-sm">
-                Adjust levers below to update Score, Runway, Debt-Free months, Goal ETA &amp;
-                10-year wealth together
+                Adjust levers below from your current baseline ({stability.score}/100) to see exact
+                Score, Runway, Debt-Free &amp; Goal ETA gains
               </p>
             </div>
+          </div>
+          <div className="add-btn-group">
+            {cutQcPct === 0 && extraDebtPay === 0 && boostSip === 0 ? (
+              <button
+                type="button"
+                className="btn-outline-sm"
+                onClick={() => {
+                  setCutQcPct(quickCommerce.discretionaryDeliverySpend > 0 ? 35 : 0);
+                  setExtraDebtPay(liabilities.activeDebtItems?.length ? 5000 : 0);
+                  setBoostSip(5000);
+                }}
+              >
+                Preview Boosts
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-outline-sm"
+                onClick={() => {
+                  setCutQcPct(0);
+                  setExtraDebtPay(0);
+                  setBoostSip(0);
+                }}
+              >
+                Reset to Baseline
+              </button>
+            )}
           </div>
         </div>
 

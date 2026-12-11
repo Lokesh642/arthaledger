@@ -1,5 +1,6 @@
 import { computeFinancialReport, parseQuickCommerceText } from '../../shared/financeEngine';
 import { createEmptyLedger, createSampleLedger } from '../../shared/sampleData';
+import { getCachedMetalRates } from './metalPriceSync';
 import type {
   CollectionName,
   FinancialReport,
@@ -10,6 +11,7 @@ import type {
 
 const LEDGER_STORAGE_KEY = 'arthaledger_ledger_v1';
 const SNAPSHOT_STORAGE_KEY = 'arthaledger_undo_snapshot_v1';
+let activeReportMonth: string | undefined;
 
 function uid(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -85,16 +87,39 @@ export function buildResponse(
   ledger: Ledger,
   month?: string
 ): { ledger: Ledger; report: FinancialReport } {
+  const effectiveMonth = month !== undefined ? month : activeReportMonth;
   return {
     ledger,
-    report: computeFinancialReport(ledger, { month }),
+    report: computeFinancialReport(ledger, {
+      month: effectiveMonth,
+      metalRates: getCachedMetalRates(),
+    }),
   };
 }
 
 export const localLedgerStore = {
+  setActiveReportMonth(month?: string) {
+    activeReportMonth = month || undefined;
+  },
+
   getLedger(month?: string) {
+    if (month !== undefined) activeReportMonth = month || undefined;
     const ledger = readLocalLedger();
     return buildResponse(ledger, month);
+  },
+
+  stampCcGmailSync(syncedAt: string, scannedCount: number) {
+    const current = readLocalLedger();
+    const saved = writeLocalLedger({
+      ...current,
+      meta: {
+        ...(current.meta || {}),
+        isSampleData: false,
+        ccGmailLastSyncedAt: syncedAt,
+        ccGmailScannedCount: scannedCount,
+      },
+    });
+    return buildResponse(saved);
   },
 
   replaceLedger(nextLedger: Ledger, stampUpdated = false, snapshotReason?: string) {

@@ -1357,7 +1357,7 @@ export function computeSubTaskProgress(st, wealthGoldGrams = 0) {
   };
 }
 
-export function computeGoalsSummary(goals = []) {
+export function computeGoalsSummary(goals = [], wealthGoldGrams = 0, wealthGoldValue = 0) {
   const active = (goals || []).filter((g) => !g?.deletedAt);
   let activeCount = 0;
   let completedCount = 0;
@@ -1368,11 +1368,17 @@ export function computeGoalsSummary(goals = []) {
 
   for (const g of active) {
     const tgt = Math.max(0, Number(g.targetAmount) || 0);
-    const sav = Math.max(0, Number(g.savedAmount) || 0);
+    const baseSav = Math.max(0, Number(g.savedAmount) || 0);
+    const tasks = Array.isArray(g.subTasks) ? g.subTasks : [];
+    const hasLinkedGold = tasks.some((t) => Boolean(t?.linkWealthGold));
+    const sav =
+      hasLinkedGold && wealthGoldGrams > 0 && wealthGoldValue > 0
+        ? Math.min(tgt > 0 ? tgt : Infinity, Math.round(baseSav + wealthGoldValue))
+        : baseSav;
+
     totalTarget += tgt;
     totalSaved += sav;
 
-    const tasks = Array.isArray(g.subTasks) ? g.subTasks : [];
     subTasksTotal += tasks.length;
     subTasksDone += tasks.filter((t) => Boolean(t.completed)).length;
 
@@ -1468,6 +1474,7 @@ export function computeFinancialReport(ledger, options = {}) {
   const debtPayoffComparison = computeDebtPayoffComparison(activeDebtItems, 0, nowRef);
 
   const activeCycleCcBills = selectActiveCycleBills(creditCardBills);
+  const unpaidCycleCcBills = activeCycleCcBills.filter((b) => !b.isPaid);
   const ccBillsTotal = activeCycleCcBills.reduce(
     (s, b) => s + Math.max(0, Number(b.statementAmount) || 0),
     0
@@ -1478,25 +1485,27 @@ export function computeFinancialReport(ledger, options = {}) {
     0
   );
   const ccBillsYourTotal = Math.max(0, ccBillsTotal - ccFriendCoveredTotal);
-  const ccBillsUnpaid = activeCycleCcBills
-    .filter((b) => !b.isPaid)
-    .reduce(
-      (s, b) =>
-        s +
-        Math.max(0, (Number(b.statementAmount) || 0) - (Number(b.friendCoveredAmount) || 0)),
-      0
-    );
+  const ccBillsUnpaid = unpaidCycleCcBills.reduce(
+    (s, b) =>
+      s + Math.max(0, (Number(b.statementAmount) || 0) - (Number(b.friendCoveredAmount) || 0)),
+    0
+  );
 
   const rentMonthly = rents.reduce((s, r) => s + Math.max(0, Number(r.monthlyAmount) || 0), 0);
+  const totalSecurityDeposits = rents.reduce(
+    (s, r) => s + Math.max(0, Number(r.securityDeposit) || 0),
+    0
+  );
   const premiumsMonthly = premiums.reduce(
     (s, p) => s + toMonthlyPremium(p.amount, p.frequency),
     0
   );
 
-  const deduplication = computeDeduplication(productEmis, activeCycleCcBills);
+  // Paid bills already cleared for this cycle — exclude paid CC bills from unpaid monthly burden
+  const deduplication = computeDeduplication(productEmis, unpaidCycleCcBills);
 
   const grossMonthlyLiabilities =
-    loansMonthly + productEmisMonthly + ccBillsYourTotal + rentMonthly + premiumsMonthly;
+    loansMonthly + productEmisMonthly + ccBillsUnpaid + rentMonthly + premiumsMonthly;
   const netMonthlyLiabilities = Math.max(
     0,
     grossMonthlyLiabilities - deduplication.totalDeduplicated
@@ -1529,18 +1538,43 @@ export function computeFinancialReport(ledger, options = {}) {
 
   const endowmentSummary = computeEndowmentWealthSummary(premiums, nowRef);
 
+  const liveRates = options?.metalRates || null;
+  const resolveInvValue = (inv) => {
+    const grams = Math.max(0, Number(inv.metalGrams) || 0);
+    if (liveRates && inv.useLiveMetalPrice !== false && grams > 0) {
+      const mType =
+        inv.metalType ||
+        (inv.category === 'Silver & Other Metals'
+          ? 'silver'
+          : inv.category === 'Gold / SGB'
+          ? 'gold'
+          : null);
+      if (mType === 'gold' && liveRates.gold24kPerGram > 0) {
+        return Number((grams * liveRates.gold24kPerGram * computeMetalPurityFactor(inv.metalPurity || '24K')).toFixed(2));
+      }
+      if (mType === 'silver' && liveRates.silver999PerGram > 0) {
+        return Number((grams * liveRates.silver999PerGram * computeMetalPurityFactor(inv.metalPurity || '999')).toFixed(2));
+      }
+      if (mType === 'platinum' && liveRates.platinum999PerGram > 0) {
+        return Number((grams * liveRates.platinum999PerGram * computeMetalPurityFactor(inv.metalPurity || '950')).toFixed(2));
+      }
+    }
+    return Math.max(0, Number(inv.currentValue) || 0);
+  };
+
   let goldTotalGrams = 0;
+  let goldTotalValue = 0;
   let silverTotalGrams = 0;
   let platinumTotalGrams = 0;
   for (const inv of investments) {
     const grams = Math.max(0, Number(inv.metalGrams) || 0);
-    if (grams <= 0) continue;
     if (inv.metalType === 'gold' || (!inv.metalType && inv.category === 'Gold / SGB')) {
-      goldTotalGrams += grams;
+      if (grams > 0) goldTotalGrams += grams;
+      goldTotalValue += resolveInvValue(inv);
     } else if (inv.metalType === 'silver') {
-      silverTotalGrams += grams;
+      if (grams > 0) silverTotalGrams += grams;
     } else if (inv.metalType === 'platinum') {
-      platinumTotalGrams += grams;
+      if (grams > 0) platinumTotalGrams += grams;
     }
   }
   goldTotalGrams = Number(goldTotalGrams.toFixed(4));
@@ -1553,7 +1587,7 @@ export function computeFinancialReport(ledger, options = {}) {
     0
   );
   const directPortfolioValue = investments.reduce(
-    (s, inv) => s + Math.max(0, Number(inv.currentValue) || 0),
+    (s, inv) => s + resolveInvValue(inv),
     0
   );
   const totalPortfolioValue = directPortfolioValue + endowmentSummary.endowmentAccruedValue;
@@ -1567,23 +1601,26 @@ export function computeFinancialReport(ledger, options = {}) {
   const assetAllocation = {};
   for (const inv of investments) {
     const cat = inv.category || 'Other';
-    assetAllocation[cat] = (assetAllocation[cat] || 0) + Math.max(0, Number(inv.currentValue) || 0);
+    assetAllocation[cat] = (assetAllocation[cat] || 0) + resolveInvValue(inv);
   }
   if (endowmentSummary.endowmentAccruedValue > 0) {
     assetAllocation['Endowment / Insurance'] = endowmentSummary.endowmentAccruedValue;
   }
 
-  const goalsSummary = computeGoalsSummary(goals);
+  const goalsSummary = computeGoalsSummary(goals, goldTotalGrams, goldTotalValue);
 
   // 3. Swiggy & Zepto + Other Expenses + Friend Give/Get Back
   const quickCommerce = computeQuickCommerceSummary(quickCommerceOrders, activeMonth);
   const otherExpenses = computeOtherExpensesSummary(otherExpensesList, activeMonth);
   const friends = computeFriendLedgerSummary(friendTransactions);
 
-  // 4. Cashflow & Salary Ratios
+  // 4. Cashflow & Salary Ratios (include recurring Savings Contributions in outflow)
   const totalLivingAndFoodSpend = quickCommerce.totalSpend + otherExpenses.totalSpend;
   const totalCommittedOutflow =
-    netMonthlyLiabilities + totalMonthlySip + totalLivingAndFoodSpend;
+    netMonthlyLiabilities +
+    totalMonthlySip +
+    Math.max(0, monthlySavingsContribution) +
+    totalLivingAndFoodSpend;
   const unallocatedMonthlySurplus = monthlyIncome - totalCommittedOutflow;
   const dtiRatio = monthlyIncome > 0 ? (netMonthlyLiabilities / monthlyIncome) * 100 : 0;
   const salaryDaysForDebt =
@@ -1615,8 +1652,9 @@ export function computeFinancialReport(ledger, options = {}) {
   const emergencyRunwayMonths =
     essentialMonthlyBurn > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
 
-  // Net worth snapshot includes locked PF/hold + Endowment accrued + Portfolio + Friend receivable
-  const totalAssets = totalSavingsBalance + totalPortfolioValue + friends.totalToGetBack;
+  // Net worth snapshot includes locked PF/hold + Security Deposits + Endowment accrued + Portfolio + Friend receivable
+  const totalAssets =
+    totalSavingsBalance + totalPortfolioValue + friends.totalToGetBack + totalSecurityDeposits;
   const totalDebtBalance =
     totalLoanPrincipal +
     ccBillsUnpaid +
@@ -1711,7 +1749,12 @@ export function computeFinancialReport(ledger, options = {}) {
   for (const g of goals) {
     if (g.status === 'completed') continue;
     const tgt = Math.max(0, Number(g.targetAmount) || 0);
-    const saved = Math.max(0, Number(g.savedAmount) || 0);
+    const baseSaved = Math.max(0, Number(g.savedAmount) || 0);
+    const hasLinkedGold = Array.isArray(g.subTasks) && g.subTasks.some((t) => Boolean(t?.linkWealthGold));
+    const saved =
+      hasLinkedGold && goldTotalGrams > 0 && goldTotalValue > 0
+        ? Math.min(tgt > 0 ? tgt : Infinity, Math.round(baseSaved + goldTotalValue))
+        : baseSaved;
     const gap = Math.max(0, tgt - saved);
     if (gap <= 0) continue;
 
@@ -1916,9 +1959,9 @@ export function computeFinancialReport(ledger, options = {}) {
     deduplication,
     creditUtilization,
     budgets,
-    loans,
+    loans: activeLoans,
     activeProductEmis,
-    creditCardBills,
+    creditCardBills: activeCycleCcBills,
     ccBillsUnpaid,
     rentMonthly,
     premiums,
@@ -1928,9 +1971,11 @@ export function computeFinancialReport(ledger, options = {}) {
     emergencyRunwayMonths,
     targetEmergencyMonths: Number(profile.targetEmergencyMonths) || 6,
     totalMonthlySip,
+    monthlySavingsContribution,
     savingsAndInvestmentRate,
     investments,
     assetAllocation,
+    directPortfolioValue,
     totalPortfolioValue,
     quickCommerce,
     quickCommerceIncomePct,
@@ -1995,6 +2040,7 @@ export function computeFinancialReport(ledger, options = {}) {
       monthlySavingsContribution,
       totalInvested,
       totalPortfolioValue,
+      totalSecurityDeposits,
       endowmentAccruedValue: endowmentSummary.endowmentAccruedValue,
       endowmentProjectedPayout: endowmentSummary.endowmentProjectedPayout,
       endowmentPolicies: endowmentSummary.policies,
@@ -2133,8 +2179,9 @@ function generateSuggestions(ctx) {
 
   // 4. Emergency fund runway
   const targetMonths = ctx.targetEmergencyMonths || 6;
-  const targetFund = ctx.netMonthlyLiabilities * targetMonths;
-  if (ctx.netMonthlyLiabilities > 0 && ctx.emergencyRunwayMonths < targetMonths) {
+  const burnBaseline = ctx.essentialMonthlyBurn || ctx.netMonthlyLiabilities;
+  const targetFund = Math.round(burnBaseline * targetMonths);
+  if (burnBaseline > 0 && ctx.emergencyRunwayMonths < targetMonths) {
     const shortfall = Math.max(0, targetFund - ctx.totalLiquidSavings);
     const monthlyTopUp = Math.round(shortfall / 12);
     tips.push({
@@ -2142,7 +2189,7 @@ function generateSuggestions(ctx) {
       priority: ctx.emergencyRunwayMonths < 3 ? 'high' : 'medium',
       category: 'Emergency Buffer',
       title: `Emergency fund covers ${ctx.emergencyRunwayMonths.toFixed(1)} months (target ${targetMonths} mo)`,
-      detail: `You have ${formatINR(ctx.totalLiquidSavings)} in liquid savings against ${formatINR(ctx.netMonthlyLiabilities)}/mo net liabilities. Building an extra ${formatINR(shortfall)} (about ${formatINR(monthlyTopUp)}/mo over 12 months) into a liquid fund or sweep-in FD secures your ${targetMonths}-month buffer.`,
+      detail: `You have ${formatINR(ctx.totalLiquidSavings)} in instant liquid savings against ${formatINR(burnBaseline)}/mo true essential burn. Building an extra ${formatINR(shortfall)} (about ${formatINR(monthlyTopUp)}/mo over 12 months) secures your ${targetMonths}-month buffer.`,
       impactMonthly: monthlyTopUp,
       actionLabel: 'Update Savings',
       targetTab: 'investments',
@@ -2199,18 +2246,18 @@ function generateSuggestions(ctx) {
     });
   }
 
-  if (ctx.totalPortfolioValue > 0) {
+  if (ctx.directPortfolioValue > 0) {
     const equityVal =
       (ctx.assetAllocation['Mutual Funds / SIP'] || 0) +
       (ctx.assetAllocation['Stocks / Equity'] || 0);
-    const equityShare = (equityVal / ctx.totalPortfolioValue) * 100;
+    const equityShare = (equityVal / ctx.directPortfolioValue) * 100;
     if (equityShare < 35) {
       tips.push({
         id: 'allocation-equity-low',
         priority: 'medium',
         category: 'Asset Allocation',
-        title: `Equity allocation is low (${equityShare.toFixed(0)}% of portfolio)`,
-        detail: `Most of your ${formatINR(ctx.totalPortfolioValue)} portfolio sits in fixed-income/cash instruments. For goals >5 years away, gradually tilting new SIPs toward diversified index/flexi-cap mutual funds helps beat inflation.`,
+        title: `Equity allocation is low (${equityShare.toFixed(0)}% of investments)`,
+        detail: `Most of your ${formatINR(ctx.directPortfolioValue)} direct investment portfolio sits in fixed-income or metals. For goals >5 years away, gradually tilting new SIPs toward diversified index/flexi-cap mutual funds helps beat inflation.`,
         impactMonthly: 0,
         actionLabel: 'Check Allocation',
         targetTab: 'investments',
@@ -2633,11 +2680,29 @@ export function mergeLedgers(localLedger, remoteLedger) {
     'friendTransactions',
   ];
 
+  const pickLatestIso = (a, b) => {
+    if (!a) return b;
+    if (!b) return a;
+    return Date.parse(b) > Date.parse(a) ? b : a;
+  };
+  const gmailLastSyncedAt = pickLatestIso(localLedger?.meta?.gmailLastSyncedAt, remoteLedger?.meta?.gmailLastSyncedAt);
+  const ccGmailLastSyncedAt = pickLatestIso(localLedger?.meta?.ccGmailLastSyncedAt, remoteLedger?.meta?.ccGmailLastSyncedAt);
+
   const merged = {
     meta: {
       isSampleData: Boolean(localLedger?.meta?.isSampleData && remoteLedger?.meta?.isSampleData),
       updatedAt:
         Date.parse(remoteTs) > Date.parse(localTs) ? remoteTs : localTs,
+      ...(gmailLastSyncedAt ? { gmailLastSyncedAt } : {}),
+      ...(ccGmailLastSyncedAt ? { ccGmailLastSyncedAt } : {}),
+      gmailScannedCount: Math.max(
+        Number(localLedger?.meta?.gmailScannedCount) || 0,
+        Number(remoteLedger?.meta?.gmailScannedCount) || 0
+      ),
+      ccGmailScannedCount: Math.max(
+        Number(localLedger?.meta?.ccGmailScannedCount) || 0,
+        Number(remoteLedger?.meta?.ccGmailScannedCount) || 0
+      ),
     },
     profile: preferRemoteProfile
       ? { ...(localLedger?.profile || {}), ...(remoteLedger?.profile || {}) }

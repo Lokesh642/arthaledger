@@ -44,16 +44,29 @@ interface Props {
     patch: Partial<T>
   ) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
+  onStampCcSync?: (syncedAt: string, scannedCount: number) => Promise<void>;
 }
 
 type LiabilitySubTab = 'all' | 'creditCards' | 'productEmis' | 'loans' | 'rent' | 'premiums';
 
-export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdate, onDelete }) => {
+export const LiabilitiesTab: React.FC<Props> = ({
+  ledger,
+  report,
+  onAdd,
+  onUpdate,
+  onDelete,
+  onStampCcSync,
+}) => {
   const [subTab, setSubTab] = useState<LiabilitySubTab>('all');
   const [modal, setModal] = useState<LiabilityModalState>(null);
 
   const [ccScanBusy, setCcScanBusy] = useState(false);
   const [ccScanError, setCcScanError] = useState<string | null>(null);
+  const [ccScanMeta, setCcScanMeta] = useState<{
+    syncedAt: string;
+    scannedEmails: number;
+    isHistoricalInitialSync: boolean;
+  } | null>(null);
   const [ccDrafts, setCcDrafts] = useState<
     Array<{
       selected: boolean;
@@ -88,16 +101,28 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
   const activeRents = ledger.rents.filter((x) => !x.deletedAt);
   const activePremiums = ledger.premiums.filter((x) => !x.deletedAt);
 
-  const handleScanCcGmail = async () => {
+  const handleScanCcGmail = async (mode: 'auto' | 'full' | 'recent' = 'auto') => {
     try {
       setCcScanBusy(true);
       setCcScanError(null);
-      const found = await scanGmailCreditCardStatements(ledger);
-      if (found.length === 0) {
-        setCcScanError('No new Credit Card statement emails found in Gmail.');
+      const scanRes = await scanGmailCreditCardStatements(ledger, { mode });
+      setCcScanMeta({
+        syncedAt: scanRes.syncedAt,
+        scannedEmails: scanRes.scannedEmails,
+        isHistoricalInitialSync: scanRes.isHistoricalInitialSync,
+      });
+      if (scanRes.candidates.length === 0) {
+        if (onStampCcSync) {
+          await onStampCcSync(scanRes.syncedAt, scanRes.scannedEmails);
+        }
+        setCcScanError(
+          scanRes.mode === 'recent'
+            ? 'No new Credit Card statements or CRED confirmations since your last scan.'
+            : 'No Credit Card statement or CRED confirmation emails found matching your cards.'
+        );
         return;
       }
-      const mapped = found.map((c) => {
+      const mapped = scanRes.candidates.map((c) => {
         const matchedCard =
           (c.matchedSavedCardId ? savedCards.find((sc) => sc.id === c.matchedSavedCardId) : undefined) ||
           savedCards.find((sc) => c.cardLast4 && sc.last4 === c.cardLast4) ||
@@ -175,6 +200,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
       } else {
         await onAdd<Omit<CreditCardBillItem, 'id'>>('creditCardBills', payload);
       }
+    }
+    if (ccScanMeta && onStampCcSync) {
+      await onStampCcSync(ccScanMeta.syncedAt, ccScanMeta.scannedEmails);
     }
     setCcImportOpen(false);
     setCcDrafts([]);
@@ -392,14 +420,35 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                     Clean Duplicates ({duplicateBillIds.length})
                   </button>
                 )}
-                <button
-                  className="btn-outline-sm"
-                  disabled={ccScanBusy}
-                  onClick={handleScanCcGmail}
-                >
-                  {ccScanBusy ? <RefreshCw size={13} className="spin" /> : <Mail size={13} />} Detect
-                  from Gmail
-                </button>
+                {ledger.meta?.ccGmailLastSyncedAt ? (
+                  <>
+                    <button
+                      className="btn-outline-sm"
+                      disabled={ccScanBusy}
+                      onClick={() => handleScanCcGmail('recent')}
+                    >
+                      {ccScanBusy ? <RefreshCw size={13} className="spin" /> : <Mail size={13} />}{' '}
+                      Sync New Bills
+                    </button>
+                    <button
+                      className="btn-outline-sm"
+                      disabled={ccScanBusy}
+                      onClick={() => handleScanCcGmail('full')}
+                      title="Rescan historical Gmail statements & CRED payments (auto-marked Paid)"
+                    >
+                      Rescan History
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="btn-outline-sm"
+                    disabled={ccScanBusy}
+                    onClick={() => handleScanCcGmail('auto')}
+                  >
+                    {ccScanBusy ? <RefreshCw size={13} className="spin" /> : <Mail size={13} />}{' '}
+                    Scan CC History
+                  </button>
+                )}
                 <button className="btn-primary-sm" onClick={() => setModal({ kind: 'creditCard' })}>
                   <Plus size={14} /> Add Statement
                 </button>
@@ -923,8 +972,9 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
             <form onSubmit={handleConfirmCcDrafts} className="modal-form">
               <h3>Review Gmail Credit Card Statements ({ccDrafts.length})</h3>
               <p className="muted-sm">
-                Choose your card &amp; enter any amount covered by a friend (e.g., friend Desktop
-                EMI). If friend covers 100%, ₹0 counts under your name.
+                {ccScanMeta?.isHistoricalInitialSync
+                  ? 'Historical scan: past statements & CRED payments are pre-marked Paid ✓. Uncheck Paid if any current bill is still due.'
+                  : 'Incremental scan: new statements default to Unpaid so you can mark Paid manually once settled.'}
               </p>
               <div className="compact-list" style={{ maxHeight: 360, overflowY: 'auto' }}>
                 {ccDrafts.map((d, idx) => {
@@ -1042,6 +1092,18 @@ export const LiabilitiesTab: React.FC<Props> = ({ ledger, report, onAdd, onUpdat
                       <div className="pill-good tabular" style={{ marginTop: 6 }}>
                         Your liability: {formatINR(yours)} {yours === 0 ? '(Friend covers 100%)' : ''} · Due {d.dueDate}
                       </div>
+                      <label className="checkbox-row" style={{ marginTop: 8 }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(d.isPaid)}
+                          onChange={(e) => {
+                            const next = [...ccDrafts];
+                            next[idx] = { ...d, isPaid: e.target.checked };
+                            setCcDrafts(next);
+                          }}
+                        />
+                        <span>Mark bill as Paid ✓ (already settled)</span>
+                      </label>
                     </div>
                   );
                 })}

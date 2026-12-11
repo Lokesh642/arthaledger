@@ -969,6 +969,74 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     });
     assert.equal(multiMonthReport.liabilities.ccBillsTotal, 9400);
   });
+
+  it('excludes paid CC bills from unpaid liabilities, includes savings contributions, security deposits, live metal rates & sync meta merge', () => {
+    const baseLedger = {
+      meta: { updatedAt: '2026-12-11T10:00:00Z', gmailLastSyncedAt: '2026-12-11T09:00:00Z' },
+      profile: { userName: 'Loki', monthlySalary: 100000, monthlyIncome: 100000, liquidSavings: 0 },
+      creditCardBills: [
+        { id: 'c1', cardName: 'ICICI', cardLast4: '7004', statementAmount: 15000, billingMonth: '2026-12', isPaid: true },
+        { id: 'c2', cardName: 'HDFC', cardLast4: '5457', statementAmount: 5000, billingMonth: '2026-12', isPaid: false },
+      ],
+      rents: [{ id: 'r1', label: 'PG', monthlyAmount: 8000, securityDeposit: 25000, dueDay: 5 }],
+      savingsAccounts: [
+        { id: 's1', accountName: 'Emergency', bucketType: 'Emergency Fund', balance: 50000, monthlyContribution: 4000, interestRate: 6 },
+      ],
+      investments: [
+        {
+          id: 'g1',
+          name: 'Gold Coin',
+          category: 'Gold / SGB',
+          metalType: 'gold',
+          metalPurity: '24K',
+          metalGrams: 2,
+          useLiveMetalPrice: true,
+          investedAmount: 14000,
+          currentValue: 15000,
+          monthlySip: 2000,
+          expectedAnnualReturn: 10,
+        },
+      ],
+      goals: [
+        {
+          id: 'goal-wed',
+          title: 'Wedding Gold',
+          category: 'Wedding & Gold',
+          targetAmount: 100000,
+          savedAmount: 20000,
+          status: 'active',
+          subTasks: [
+            { id: 'st1', title: 'Gold', criteria: 'grams', targetValue: 10, targetUnit: 'grams', savedValue: 0, linkWealthGold: true, completed: false },
+          ],
+        },
+      ],
+    };
+
+    const rep = computeFinancialReport(baseLedger, {
+      metalRates: { gold24kPerGram: 8000 },
+    });
+    // Paid CC ₹15,000 excluded from current netMonthlyLiabilities -> only ₹5,000 unpaid + ₹8,000 rent = ₹13,000
+    assert.equal(rep.liabilities.ccBillsYourTotal, 20000);
+    assert.equal(rep.liabilities.ccBillsUnpaid, 5000);
+    assert.equal(rep.liabilities.netMonthlyLiabilities, 13000);
+    // Live gold rate 2g * ₹8,000 = ₹16,000
+    assert.equal(rep.savingsAndInvestments.totalPortfolioValue, 16000);
+    // Security deposit ₹25,000 included in totalAssets & totalSecurityDeposits
+    assert.equal(rep.savingsAndInvestments.totalSecurityDeposits, 25000);
+    assert.equal(rep.cashflow.totalAssets, 50000 + 16000 + 25000);
+    // Committed outflow includes ₹4,000 monthly savings contribution + ₹2,000 SIP + ₹13,000 liabilities = ₹19,000
+    assert.equal(rep.cashflow.totalCommittedOutflow, 19000);
+    // Linked Wealth Gold (₹16,000) flows automatically into Goals totalSaved (₹20,000 + ₹16,000 = ₹36,000)
+    assert.equal(rep.goals.totalSaved, 36000);
+
+    // Preserve latest Gmail & CC sync timestamps during mergeLedgers
+    const merged = mergeLedgers(baseLedger, {
+      meta: { updatedAt: '2026-12-11T08:00:00Z', ccGmailLastSyncedAt: '2026-12-11T10:30:00Z' },
+      profile: { userName: 'Loki' },
+    });
+    assert.equal(merged.meta.gmailLastSyncedAt, '2026-12-11T09:00:00Z');
+    assert.equal(merged.meta.ccGmailLastSyncedAt, '2026-12-11T10:30:00Z');
+  });
 });
 
 describe('HTTP API Server Integration', () => {

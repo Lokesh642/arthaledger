@@ -350,6 +350,7 @@ export interface FinancialReport {
     monthlySavingsContribution: number;
     totalInvested: number;
     totalPortfolioValue: number;
+    totalSecurityDeposits: number;
     endowmentAccruedValue: number;
     endowmentProjectedPayout: number;
     endowmentPolicies: EndowmentPolicySummary[];
@@ -445,7 +446,11 @@ export function computeSubTaskProgress(
   targetDisplay: string;
   remainingDisplay: string;
 };
-export function computeGoalsSummary(goals: any[]): GoalsSummary;
+export function computeGoalsSummary(
+  goals: any[],
+  wealthGoldGrams?: number,
+  wealthGoldValue?: number
+): GoalsSummary;
 export function parseGmailCreditCardBill(
   email: {
     id: string;
@@ -490,7 +495,12 @@ export function computeLoanPrepaymentPlan(
   options: LoanPrepaymentPlanOptions,
   refDate?: Date
 ): LoanPrepaymentPlanResult;
-export function buildActiveDebtItems(loans?: any[], productEmis?: any[], refDate?: Date): ActiveDebtItem[];
+export function buildActiveDebtItems(
+  loans?: any[],
+  productEmis?: any[],
+  refDate?: Date,
+  unpaidCcBills?: any[]
+): ActiveDebtItem[];
 export function computeDebtPayoffComparison(
   debtItems: ActiveDebtItem[],
   extraMonthly?: number,
@@ -501,7 +511,17 @@ export function computeMonthlyTrends(ledger: any, refDate?: Date, monthsCount?: 
 export function computeQuickCommerceSummary(orders: any[], targetMonth?: string): QuickCommerceSummary;
 export function computeOtherExpensesSummary(expenses: any[], targetMonth?: string): OtherExpensesSummary;
 export function computeFriendLedgerSummary(transactions: any[]): FriendLedgerSummary;
-export function computeFinancialReport(ledger: any, options?: { month?: string }): FinancialReport;
+export function computeFinancialReport(
+  ledger: any,
+  options?: {
+    month?: string;
+    metalRates?: {
+      gold24kPerGram?: number;
+      silver999PerGram?: number;
+      platinum999PerGram?: number;
+    } | null;
+  }
+): FinancialReport;
 export function mergeLedgers(localLedger: any, remoteLedger: any): any;
 export function parseQuickCommerceText(rawText: string): Array<{
   platform: 'Swiggy Food' | 'Swiggy Instamart' | 'Zepto' | 'Zomato';

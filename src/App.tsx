@@ -38,12 +38,7 @@ import {
   trySilentSync,
 } from './services/googleDriveSync';
 import { getUndoSnapshotInfo } from './services/localLedgerStore';
-import {
-  consumePendingSharedSmsText,
-  listenForSharedSmsText,
-  parseAndDedupSmsContent,
-  restoreMobileKeyboard,
-} from './services/smsReceiptSync';
+import { restoreMobileKeyboard } from './services/smsReceiptSync';
 import { syncDueDateNotifications } from './services/notifications';
 import type {
   ActiveTab,
@@ -80,6 +75,19 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const ledgerRef = useRef<Ledger | null>(null);
+  const selectedMonthRef = useRef<string>('');
+  const syncInFlightRef = useRef(false);
+  const pendingDriveLedgerRef = useRef<Ledger | null>(null);
+
+  useEffect(() => {
+    ledgerRef.current = ledger;
+  }, [ledger]);
+
+  useEffect(() => {
+    selectedMonthRef.current = selectedMonth;
+    api.setActiveReportMonth(selectedMonth || undefined);
+  }, [selectedMonth]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -102,6 +110,8 @@ export function App() {
 
   const runSilentSync = useCallback(
     async (baseLedger: Ledger) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
       try {
         setSyncingDrive(true);
         const outcome = await trySilentSync(baseLedger);
@@ -123,6 +133,7 @@ export function App() {
         }
         setDriveConnected(Boolean(getDriveAuthState()));
       } finally {
+        syncInFlightRef.current = false;
         setSyncingDrive(false);
       }
     },
@@ -132,7 +143,8 @@ export function App() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await api.getLedger(selectedMonth || undefined);
+      api.setActiveReportMonth(selectedMonthRef.current || undefined);
+      const data = await api.getLedger(selectedMonthRef.current || undefined);
       setLedger(data.ledger);
       setReport(data.report);
       syncProfileDrafts(data.ledger);
@@ -147,7 +159,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [runSilentSync, selectedMonth]);
+  }, [runSilentSync]);
 
   useEffect(() => {
     loadData();
@@ -211,11 +223,11 @@ export function App() {
     };
   }, []);
 
-  // Auto-sync when returning to foreground on Android APK or switching back to browser tab
+  // Auto-sync when returning to foreground on Android APK or switching back to browser tab (registered once)
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && ledger) {
-        runSilentSync(ledger);
+      if (document.visibilityState === 'visible' && ledgerRef.current) {
+        runSilentSync(ledgerRef.current);
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -223,8 +235,8 @@ export function App() {
     let capHandle: { remove: () => Promise<void> } | null = null;
     if (Capacitor.isNativePlatform()) {
       CapApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive && ledger) {
-          runSilentSync(ledger);
+        if (isActive && ledgerRef.current) {
+          runSilentSync(ledgerRef.current);
         }
       }).then((h) => {
         capHandle = h;
@@ -235,7 +247,7 @@ export function App() {
       document.removeEventListener('visibilitychange', onVisible);
       capHandle?.remove();
     };
-  }, [ledger, runSilentSync]);
+  }, [runSilentSync]);
 
   // Keep Android local due-date notifications synced
   useEffect(() => {
@@ -243,71 +255,56 @@ export function App() {
     syncDueDateNotifications(report.upcomingDues, ledger.profile.notificationsEnabled !== false);
   }, [report, ledger]);
 
-  // Capture Android "Share -> Semmai" text from Messages/SMS without READ_SMS permission
-  useEffect(() => {
-    if (!ledger) return;
-    const processSharedText = async (shared: string) => {
-      if (!shared.trim()) return;
-      const res = parseAndDedupSmsContent(shared, ledger);
-      const added = res.uniqueQuickCommerce.length + res.uniqueOtherExpenses.length;
-      if (added > 0 || res.skippedDuplicates > 0) {
-        const savedRes = await api.bulkImportGmailResults({
-          uniqueQuickCommerce: res.uniqueQuickCommerce,
-          uniqueOtherExpenses: res.uniqueOtherExpenses,
-          syncedAt: res.syncedAt,
-          totalMatched: ledger.meta?.gmailScannedCount || 0,
-          source: 'sms',
-          smsTotalMatched: res.matchedSms,
-        });
-        setLedger(savedRes.ledger);
-        setReport(savedRes.report);
-        showToast(
-          added > 0
-            ? `Imported ${added} shared SMS transaction${added > 1 ? 's' : ''}`
-            : `Skipped ${res.skippedDuplicates} duplicate shared SMS`
-        );
-      } else {
-        showToast('Shared text did not contain a new bank/Swiggy/Zomato debit');
+  const flushDriveQueue = useCallback(async (targetLedger: Ledger) => {
+    if (syncInFlightRef.current) {
+      pendingDriveLedgerRef.current = targetLedger;
+      return;
+    }
+    syncInFlightRef.current = true;
+    try {
+      setSyncingDrive(true);
+      const outcome = await syncLedgerWithDrive(targetLedger, 'auto');
+      if (outcome.action === 'pulled' || outcome.action === 'merged') {
+        const refreshed = await api.replaceLedger(outcome.ledger, false);
+        setLedger(refreshed.ledger);
+        setReport(refreshed.report);
       }
-    };
-
-    consumePendingSharedSmsText().then((pending) => {
-      if (pending) processSharedText(pending);
-    });
-
-    let listenerHandle: { remove: () => Promise<void> } | null = null;
-    listenForSharedSmsText((text) => {
-      processSharedText(text);
-    }).then((h) => {
-      listenerHandle = h;
-    });
-
-    return () => {
-      listenerHandle?.remove();
-    };
-  }, [ledger, showToast]);
-
-  const scheduleAutoSync = useCallback((nextLedger: Ledger) => {
-    const auth = getDriveAuthState();
-    const cfg = getDriveConfig();
-    if (!auth || !cfg.autoSync) return;
-    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = window.setTimeout(async () => {
-      try {
-        setSyncingDrive(true);
-        const outcome = await syncLedgerWithDrive(nextLedger, 'auto');
-        if (outcome.action === 'pulled' || outcome.action === 'merged') {
-          const refreshed = await api.replaceLedger(outcome.ledger, false);
-          setLedger(refreshed.ledger);
-          setReport(refreshed.report);
-        }
-      } catch {
-        // silent background retry on next sync
-      } finally {
-        setSyncingDrive(false);
+    } catch {
+      // silent background retry on next sync
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncingDrive(false);
+      const queued = pendingDriveLedgerRef.current;
+      pendingDriveLedgerRef.current = null;
+      if (queued) {
+        flushDriveQueue(queued);
       }
-    }, 1200);
+    }
   }, []);
+
+  const scheduleAutoSync = useCallback(
+    (nextLedger: Ledger) => {
+      const auth = getDriveAuthState();
+      const cfg = getDriveConfig();
+      if (!auth || !cfg.autoSync) return;
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = window.setTimeout(() => {
+        flushDriveQueue(nextLedger);
+      }, 900);
+    },
+    [flushDriveQueue]
+  );
+
+  const handleRefreshReport = useCallback(async () => {
+    const res = await api.getLedger(selectedMonthRef.current || undefined);
+    setLedger(res.ledger);
+    setReport(res.report);
+  }, []);
+
+  const handleStampCcSync = async (syncedAt: string, scannedCount: number) => {
+    const res = await api.stampCcGmailSync(syncedAt, scannedCount);
+    applyResponse(res);
+  };
 
   const applyResponse = (res: { ledger: Ledger; report: FinancialReport }, msg?: string) => {
     setLedger(res.ledger);
@@ -637,6 +634,7 @@ export function App() {
               onAdd={handleAdd}
               onUpdate={handleUpdate}
               onDelete={handleDelete}
+              onStampCcSync={handleStampCcSync}
             />
           )}
           {activeTab === 'expenses' && (
@@ -668,6 +666,7 @@ export function App() {
               onAdd={handleAdd}
               onUpdate={handleUpdate}
               onDelete={handleDelete}
+              onRefreshReport={handleRefreshReport}
             />
           )}
           {activeTab === 'advisor' && <AdvisorTab report={report} onNavigate={setActiveTab} />}
