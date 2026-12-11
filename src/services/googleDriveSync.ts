@@ -105,6 +105,19 @@ export function getDriveAuthState(): DriveAuthState | null {
   }
 }
 
+export function isDriveSessionActive(): boolean {
+  const auth = getDriveAuthState();
+  if (!auth) return false;
+  if (isNativeAndroid() && auth.refreshToken) return true;
+  return Date.now() < (Number(auth.expiresAt) || 0);
+}
+
+export function isDriveSessionExpired(): boolean {
+  const auth = getDriveAuthState();
+  if (!auth) return false;
+  return !isDriveSessionActive();
+}
+
 function saveDriveAuthState(state: DriveAuthState | null): void {
   if (!state) {
     localStorage.removeItem(TOKEN_KEY);

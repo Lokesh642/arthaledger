@@ -1140,6 +1140,86 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     assert.equal(parsedDoc.taxDeductibleAmount, 5900);
     assert.ok(parsedDoc.lowConfidenceFields.includes('nomineeName'));
   });
+
+  it('scores active vs expired insurance impact in Report, shields debt, and avoids mixing sample items into remote ledgers', () => {
+    const expiredOnlyReport = computeFinancialReport({
+      profile: { userName: 'Loki', monthlyIncome: 100000, liquidSavings: 100000 },
+      premiums: [
+        {
+          id: 'p-exp',
+          policyName: 'Old Health Cover',
+          category: 'Health',
+          sumInsured: 500000,
+          billedAmount: 10000,
+          amount: 10000,
+          frequency: 'annual',
+          startDate: '2024-01-01',
+          expiryDate: '2025-01-01',
+        },
+      ],
+    });
+    assert.equal(expiredOnlyReport.liabilities.insuranceSummary.expiredCount, 1);
+    assert.equal(expiredOnlyReport.liabilities.insuranceSummary.activeCount, 0);
+    assert.ok(expiredOnlyReport.suggestions.some((s) => s.id === 'expired-insurance-policy'));
+    assert.ok(expiredOnlyReport.suggestions.some((s) => s.id === 'missing-health-insurance'));
+
+    const activeProtectedReport = computeFinancialReport({
+      profile: { userName: 'Loki', monthlyIncome: 100000, liquidSavings: 100000 },
+      loans: [
+        {
+          id: 'l1',
+          name: 'HDFC Loan',
+          loanType: 'Personal',
+          principalRemaining: 300000,
+          useManualPrincipal: true,
+          interestRate: 11,
+          monthlyEmi: 8000,
+          remainingMonths: 40,
+        },
+      ],
+      premiums: [
+        {
+          id: 'p-hl',
+          policyName: 'Star Optima',
+          category: 'Health',
+          sumInsured: 1000000,
+          billedAmount: 12000,
+          amount: 12000,
+          taxDeductibleAmount: 12000,
+          frequency: 'annual',
+          startDate: '2026-06-01',
+          expiryDate: '2027-06-01',
+        },
+        {
+          id: 'p-shield',
+          policyName: 'Sarv Suraksha',
+          category: 'Loan / Credit Protection',
+          sumInsured: 300000,
+          billedAmount: 9000,
+          amount: 9000,
+          frequency: 'single_one_time',
+          startDate: '2026-01-01',
+          expiryDate: '2030-01-01',
+          isAssignedToLender: true,
+        },
+      ],
+    });
+    assert.equal(activeProtectedReport.liabilities.insuranceSummary.activeCount, 2);
+    assert.equal(activeProtectedReport.liabilities.insuranceSummary.healthSumInsured, 1000000);
+    assert.equal(activeProtectedReport.liabilities.insuranceSummary.debtShieldedAmount, 300000);
+    assert.equal(activeProtectedReport.liabilities.insuranceSummary.tax80dEligibleTotal, 12000);
+
+    // Ensure untouched sample ledger does not pollute real remote Drive ledger
+    const sampleLocal = createSampleLedger();
+    const realRemote = {
+      meta: { isSampleData: false, updatedAt: '2026-12-01T00:00:00Z' },
+      profile: { userName: 'Loki', monthlyIncome: 95000 },
+      loans: [{ id: 'my-real-loan', name: 'My Real Loan', principalRemaining: 50000 }],
+    };
+    const merged = mergeLedgers(sampleLocal, realRemote);
+    assert.equal(merged.loans.length, 1);
+    assert.equal(merged.loans[0].id, 'my-real-loan');
+  });
 });
 
 describe('HTTP API Server Integration', () => {

@@ -34,10 +34,13 @@ import { QuickAddFab } from './components/QuickAddFab';
 import {
   getDriveAuthState,
   getDriveConfig,
+  isDriveSessionActive,
+  isDriveSessionExpired,
   syncLedgerWithDrive,
   trySilentSync,
 } from './services/googleDriveSync';
 import { getUndoSnapshotInfo } from './services/localLedgerStore';
+import { fetchLiveMetalRates } from './services/metalPriceSync';
 import { restoreMobileKeyboard } from './services/smsReceiptSync';
 import { syncDueDateNotifications } from './services/notifications';
 import type {
@@ -69,9 +72,15 @@ export function App() {
   const [notifEnabled, setNotifEnabled] = useState(true);
 
   const [driveModalOpen, setDriveModalOpen] = useState(false);
-  const [driveConnected, setDriveConnected] = useState(() => Boolean(getDriveAuthState()));
+  const [driveConnected, setDriveConnected] = useState(() => isDriveSessionActive());
+  const [driveExpired, setDriveExpired] = useState(() => isDriveSessionExpired());
   const [syncingDrive, setSyncingDrive] = useState(false);
   const [hasUndo, setHasUndo] = useState(() => Boolean(getUndoSnapshotInfo()));
+
+  const refreshDriveFlags = useCallback(() => {
+    setDriveConnected(isDriveSessionActive());
+    setDriveExpired(isDriveSessionExpired());
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const syncTimerRef = useRef<number | null>(null);
@@ -131,7 +140,8 @@ export function App() {
               : 'Synced latest data from Google Drive'
           );
         }
-        setDriveConnected(Boolean(getDriveAuthState()));
+        setDriveConnected(isDriveSessionActive());
+        setDriveExpired(isDriveSessionExpired());
       } finally {
         syncInFlightRef.current = false;
         setSyncingDrive(false);
@@ -149,17 +159,28 @@ export function App() {
       setReport(data.report);
       syncProfileDrafts(data.ledger);
       refreshUndoFlag();
+      refreshDriveFlags();
       setError(null);
       if (!data.ledger.profile.securityPinHash) {
         setUnlocked(true);
       }
+      // Refresh live gold/silver prices on startup so Home Net Worth matches between APK & Web
+      fetchLiveMetalRates(false)
+        .then(async () => {
+          const updated = await api.getLedger(selectedMonthRef.current || undefined);
+          setLedger(updated.ledger);
+          setReport(updated.report);
+        })
+        .catch(() => {
+          // keep cached/stored rates silently offline
+        });
       runSilentSync(data.ledger);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load financial data');
     } finally {
       setLoading(false);
     }
-  }, [runSilentSync]);
+  }, [runSilentSync, refreshDriveFlags]);
 
   useEffect(() => {
     loadData();
@@ -595,11 +616,19 @@ export function App() {
               </button>
             )}
             <button
-              className={`btn-outline-sm ${driveConnected ? 'drive-connected-btn' : ''}`}
+              className={`btn-outline-sm ${
+                driveConnected ? 'drive-connected-btn' : driveExpired ? 'pill-warn' : ''
+              }`}
               onClick={() => setDriveModalOpen(true)}
             >
               <Cloud size={14} className={syncingDrive ? 'spin' : ''} />
-              {syncingDrive ? 'Syncing...' : driveConnected ? 'Drive Synced' : 'Drive Sync'}
+              {syncingDrive
+                ? 'Syncing...'
+                : driveConnected
+                ? 'Drive Synced'
+                : driveExpired
+                ? 'Drive Reconnect'
+                : 'Drive Sync'}
             </button>
             <button
               className="btn-outline-sm"
@@ -619,12 +648,14 @@ export function App() {
               ledger={ledger}
               report={report}
               selectedMonth={selectedMonth}
+              driveExpired={driveExpired}
               onChangeMonth={handleChangeMonth}
               onNavigate={setActiveTab}
               onQuickEditIncome={() => {
                 syncProfileDrafts(ledger);
                 setIncomeModalOpen(true);
               }}
+              onOpenDriveSync={() => setDriveModalOpen(true)}
             />
           )}
           {activeTab === 'liabilities' && (
@@ -819,14 +850,14 @@ export function App() {
         open={driveModalOpen}
         ledger={ledger}
         onClose={() => setDriveModalOpen(false)}
-        onAuthChanged={() => setDriveConnected(Boolean(getDriveAuthState()))}
+        onAuthChanged={refreshDriveFlags}
         onSyncComplete={async (nextLedger, message) => {
           const res = await api.replaceLedger(nextLedger, false, 'Before Manual Drive Sync');
           setLedger(res.ledger);
           setReport(res.report);
           syncProfileDrafts(res.ledger);
           refreshUndoFlag();
-          setDriveConnected(Boolean(getDriveAuthState()));
+          refreshDriveFlags();
           showToast(message);
         }}
       />

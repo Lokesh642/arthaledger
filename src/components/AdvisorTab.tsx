@@ -821,6 +821,57 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
         </div>
       </section>
 
+      {/* Insurance & Protection Shield Analytics */}
+      {liabilities.insuranceSummary && (
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <ShieldAlert size={18} className="icon-emerald" />
+              <div>
+                <h2>Protection &amp; Insurance Analytics</h2>
+                <p className="muted-sm">
+                  Counts active (non-expired) Health, Term, Accident &amp; Multi-Year / Paid-Up Loan
+                  Shield plans without distorting recurring outflow
+                </p>
+              </div>
+            </div>
+            <button className="btn-outline-sm no-print" onClick={() => onNavigate('liabilities')}>
+              Manage Policies <ArrowRight size={13} />
+            </button>
+          </div>
+          <div className="planner-kpis tabular">
+            <div className="pk-box">
+              <span>Active Total Cover</span>
+              <strong>{formatINR(liabilities.insuranceSummary.totalSumInsured)}</strong>
+              <small>
+                {liabilities.insuranceSummary.activeCount} active
+                {liabilities.insuranceSummary.expiredCount > 0
+                  ? ` · ${liabilities.insuranceSummary.expiredCount} expired`
+                  : ''}
+              </small>
+            </div>
+            <div className="pk-box">
+              <span>Amortized Annual Cost</span>
+              <strong>{formatINR(liabilities.insuranceSummary.amortizedAnnualTotal)}/yr</strong>
+              <small>
+                Recurring outflow: {formatINR(liabilities.insuranceSummary.recurringMonthlyTotal)}/mo
+              </small>
+            </div>
+            <div className="pk-box">
+              <span>Loan Shield &amp; 80D Tax</span>
+              <strong>
+                {liabilities.insuranceSummary.debtShieldedAmount > 0
+                  ? `${formatINR(liabilities.insuranceSummary.debtShieldedAmount)} debt covered`
+                  : `${formatINR(liabilities.insuranceSummary.tax80dEligibleTotal)} 80D eligible`}
+              </strong>
+              <small>
+                Health cover: {formatINR(liabilities.insuranceSummary.healthSumInsured)}
+              </small>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Full Personalized Tips & Suggestions */}
       <section className="card">
         <div className="card-header">

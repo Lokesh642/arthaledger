@@ -20,18 +20,22 @@ interface Props {
   ledger: Ledger;
   report: FinancialReport;
   selectedMonth: string;
+  driveExpired?: boolean;
   onChangeMonth: (month: string) => void;
   onNavigate: (tab: ActiveTab) => void;
   onQuickEditIncome: () => void;
+  onOpenDriveSync?: () => void;
 }
 
 export const OverviewTab: React.FC<Props> = ({
   ledger,
   report,
   selectedMonth,
+  driveExpired = false,
   onChangeMonth,
   onNavigate,
   onQuickEditIncome,
+  onOpenDriveSync,
 }) => {
   const {
     cashflow,
@@ -55,8 +59,8 @@ export const OverviewTab: React.FC<Props> = ({
   const liabilitySlices = [
     { label: 'Term & Personal Loans', value: liabilities.loansMonthly, color: '#6366f1' },
     {
-      label: 'Card Bills (Non-EMI)',
-      value: Math.max(0, liabilities.ccBillsTotal - liabilities.deduplicatedOverlapTotal),
+      label: 'Unpaid Card Bills (Non-EMI)',
+      value: Math.max(0, liabilities.ccBillsUnpaid - liabilities.deduplicatedOverlapTotal),
       color: '#ec4899',
     },
     { label: 'Gadget & Purchase EMIs', value: liabilities.productEmisMonthly, color: '#f59e0b' },
@@ -85,8 +89,29 @@ export const OverviewTab: React.FC<Props> = ({
     .sort()
     .reverse();
 
+  const totalHomeWealth =
+    savingsAndInvestments.totalPortfolioValue +
+    savingsAndInvestments.totalSavingsBalance +
+    (savingsAndInvestments.totalSecurityDeposits || 0);
+  const ins = liabilities.insuranceSummary;
+
   return (
     <div className="tab-stack">
+      {driveExpired && (
+        <div className="inline-alert warning">
+          <AlertTriangle size={16} />
+          <span style={{ flex: 1 }}>
+            Google Drive session expired on this device — Net Worth may differ from your other
+            device until reconnected.
+          </span>
+          {onOpenDriveSync && (
+            <button type="button" className="btn-primary-sm" onClick={onOpenDriveSync}>
+              Reconnect Drive Sync
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Hero Anime Power Banner */}
       <section className="card anime-hero-card">
         <div className="anime-hero-inner">
@@ -101,7 +126,7 @@ export const OverviewTab: React.FC<Props> = ({
             </div>
             <h2 className="hero-greeting">Welcome back, {userName}</h2>
             <p className="muted-sm">{animeRank.quote}</p>
-            {(liabilities.debtFreeDate || report.goals.activeCount > 0) && (
+            {(liabilities.debtFreeDate || report.goals.activeCount > 0 || (ins && ins.activeCount > 0)) && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                 {liabilities.debtFreeDate && (
                   <span className="pill-neutral tabular">
@@ -116,6 +141,23 @@ export const OverviewTab: React.FC<Props> = ({
                     onClick={() => onNavigate('investments')}
                   >
                     Goals: {report.goals.activeCount} active ({report.goals.overallPct.toFixed(0)}%)
+                  </button>
+                )}
+                {ins && ins.totalSumInsured > 0 && (
+                  <button
+                    type="button"
+                    className={
+                      ins.expiredCount > 0
+                        ? 'pill-danger tabular'
+                        : ins.expiringSoonCount > 0
+                        ? 'pill-warn tabular'
+                        : 'pill-good tabular'
+                    }
+                    style={{ border: 0, cursor: 'pointer' }}
+                    onClick={() => onNavigate('liabilities')}
+                  >
+                    Cover: {formatINR(ins.totalSumInsured)} ({ins.activeCount} active
+                    {ins.expiredCount > 0 ? ` · ${ins.expiredCount} expired!` : ''})
                   </button>
                 )}
               </div>
@@ -156,8 +198,16 @@ export const OverviewTab: React.FC<Props> = ({
             <Wallet size={17} className="icon-emerald" />
           </div>
           <div className="kpi-value tabular">{formatINR(cashflow.netWorth)}</div>
-          <div className="kpi-sub">
-            Assets {formatINR(cashflow.totalAssets)} · Debt {formatINR(cashflow.totalDebtBalance)}
+          <div className="kpi-sub tabular">
+            Assets {formatINR(cashflow.totalAssets)} − Debt {formatINR(cashflow.totalDebtBalance)}
+          </div>
+          <div className="muted-xs tabular" style={{ marginTop: 4 }}>
+            Cash {formatINR(savingsAndInvestments.totalSavingsBalance)} · Portfolio{' '}
+            {formatINR(savingsAndInvestments.totalPortfolioValue)}
+            {savingsAndInvestments.totalSecurityDeposits > 0
+              ? ` · Deposit ${formatINR(savingsAndInvestments.totalSecurityDeposits)}`
+              : ''}
+            {friends.totalToGetBack > 0 ? ` · Friends +${formatINR(friends.totalToGetBack)}` : ''}
           </div>
         </div>
 
@@ -180,15 +230,16 @@ export const OverviewTab: React.FC<Props> = ({
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Investments & Savings</span>
+            <span>Total Wealth &amp; Savings</span>
             <TrendingUp size={17} className="icon-indigo" />
           </div>
-          <div className="kpi-value tabular">
-            {formatINR(savingsAndInvestments.totalPortfolioValue + savingsAndInvestments.totalLiquidSavings)}
-          </div>
-          <div className="kpi-sub">
-            SIP {formatINR(savingsAndInvestments.totalMonthlySip)}/mo · Emergency{' '}
-            {cashflow.emergencyRunwayMonths.toFixed(1)} mo
+          <div className="kpi-value tabular">{formatINR(totalHomeWealth)}</div>
+          <div className="kpi-sub tabular">
+            Liquid {formatINR(savingsAndInvestments.totalLiquidSavings)}
+            {savingsAndInvestments.totalLockedSavings > 0
+              ? ` · Locked/PF ${formatINR(savingsAndInvestments.totalLockedSavings)}`
+              : ''}{' '}
+            · {cashflow.emergencyRunwayMonths.toFixed(1)} mo runway
           </div>
         </div>
 
@@ -437,7 +488,7 @@ export const OverviewTab: React.FC<Props> = ({
           <CashflowAllocationBar
             income={cashflow.monthlyIncome}
             liabilities={liabilities.netMonthlyLiabilities}
-            sips={savingsAndInvestments.totalMonthlySip}
+            sips={savingsAndInvestments.totalMonthlySip + savingsAndInvestments.monthlySavingsContribution}
             quickCommerce={quickCommerce.totalSpend}
             otherExpenses={otherExpenses.totalSpend}
             surplus={cashflow.unallocatedMonthlySurplus}
@@ -453,8 +504,10 @@ export const OverviewTab: React.FC<Props> = ({
             <div>
               <h2>Top Actionable Suggestions from Your Report</h2>
               <p className="muted-sm">
-                Tailored to your {ledger.loans.length} loans, {ledger.productEmis.length} product EMIs,{' '}
-                {ledger.investments.length} investments & {quickCommerce.orderCount} Swiggy/Zepto orders
+                Tailored to your {ledger.loans.filter((x) => !x.deletedAt).length} loans,{' '}
+                {ledger.productEmis.filter((x) => !x.deletedAt).length} product EMIs,{' '}
+                {ledger.investments.filter((x) => !x.deletedAt).length} investments &amp;{' '}
+                {quickCommerce.orderCount} Swiggy/Zepto orders
               </p>
             </div>
           </div>

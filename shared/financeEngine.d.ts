@@ -360,6 +360,20 @@ export interface ParsedInsurancePolicyResult {
   rawTextMatched: boolean;
 }
 
+export interface InsuranceSummary {
+  activeCount: number;
+  expiredCount: number;
+  expiringSoonCount: number;
+  totalSumInsured: number;
+  healthSumInsured: number;
+  debtShieldedAmount: number;
+  tax80dEligibleTotal: number;
+  amortizedAnnualTotal: number;
+  recurringMonthlyTotal: number;
+  expiredNames: string[];
+  expiringSoonNames: string[];
+}
+
 export interface FinancialReport {
   activeMonth: string;
   profile: {
@@ -387,6 +401,7 @@ export interface FinancialReport {
     premiumsMonthly: number;
     amortizedInsuranceAnnualTotal: number;
     normalizedPolicies: NormalizedPremiumPolicy[];
+    insuranceSummary: InsuranceSummary;
     grossMonthlyLiabilities: number;
     deduplicatedOverlapTotal: number;
     netMonthlyLiabilities: number;

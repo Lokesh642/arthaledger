@@ -1796,7 +1796,7 @@ export function computeFinancialReport(ledger, options = {}) {
       (s, e) =>
         s +
         (Number(e.monthlyEmi) || 0) *
-          computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths),
+          computeRemainingMonths(e.startDate, e.totalMonths, e.remainingMonths, nowRef, e.dueDay),
       0
     );
   const netWorth = totalAssets - totalDebtBalance;
@@ -1842,8 +1842,47 @@ export function computeFinancialReport(ledger, options = {}) {
   }
 
   // Pillar E: Risk Protection & Interest-Weighted Debt Quality (max 15 pts)
-  const hasHealthInsurance = premiums.some((p) => p.category === 'Health');
-  const hasTermLife = premiums.some((p) => p.category === 'Term Life');
+  const activePolicies = normalizedPolicies.filter((p) => p.policyStatus !== 'Expired');
+  const expiredPolicies = normalizedPolicies.filter((p) => p.policyStatus === 'Expired');
+  const expiringSoonPolicies = normalizedPolicies.filter((p) => p.policyStatus === 'Expiring Soon');
+
+  const hasHealthInsurance = activePolicies.some(
+    (p) => p.category === 'Health' || p.category === 'Critical Illness'
+  );
+  const hasTermLife = activePolicies.some((p) => p.category === 'Term Life');
+  const hasAccidentOrLoanShield = activePolicies.some(
+    (p) => p.category === 'Personal Accident' || p.category === 'Loan / Credit Protection'
+  );
+
+  const totalSumInsured = activePolicies.reduce((s, p) => s + (p.sumInsured || 0), 0);
+  const healthSumInsured = activePolicies
+    .filter((p) => p.category === 'Health' || p.category === 'Critical Illness')
+    .reduce((s, p) => s + (p.sumInsured || 0), 0);
+  const debtShieldedAmount = Math.min(
+    totalDebtBalance,
+    activePolicies
+      .filter((p) => p.category === 'Loan / Credit Protection' || p.isAssignedToLender)
+      .reduce((s, p) => s + (p.sumInsured || 0), 0)
+  );
+  const tax80dEligibleTotal = Math.round(
+    activePolicies
+      .filter((p) => p.category === 'Health' || p.category === 'Critical Illness')
+      .reduce((s, p) => s + (p.taxDeductibleAmount !== undefined ? p.taxDeductibleAmount : p.billedAmount), 0)
+  );
+  const insuranceSummary = {
+    activeCount: activePolicies.length,
+    expiredCount: expiredPolicies.length,
+    expiringSoonCount: expiringSoonPolicies.length,
+    totalSumInsured,
+    healthSumInsured,
+    debtShieldedAmount,
+    tax80dEligibleTotal,
+    amortizedAnnualTotal: amortizedInsuranceAnnualTotal,
+    recurringMonthlyTotal: Math.round(premiumsMonthly),
+    expiredNames: expiredPolicies.map((p) => p.policyName),
+    expiringSoonNames: expiringSoonPolicies.map((p) => `${p.policyName} (${p.expiryDate})`),
+  };
+
   const wair = debtPayoffComparison.weightedAvgInterestRate;
   let debtQualityPts = 4;
   if (activeDebtItems.length > 0 || ccBillsUnpaid > 0) {
@@ -1854,9 +1893,10 @@ export function computeFinancialReport(ledger, options = {}) {
     else if (wair <= 20) debtQualityPts = 1;
     else debtQualityPts = 0;
   }
-  let protectionScore = 3;
+  let protectionScore = 2;
   if (hasHealthInsurance) protectionScore += 5;
   if (hasTermLife) protectionScore += 3;
+  if (hasAccidentOrLoanShield) protectionScore += 1;
   protectionScore = Math.min(15, protectionScore + debtQualityPts);
 
   const stabilityScore = Math.round(
@@ -2098,6 +2138,8 @@ export function computeFinancialReport(ledger, options = {}) {
     ccBillsUnpaid,
     rentMonthly,
     premiums,
+    insuranceSummary,
+    totalLoanPrincipal,
     hasHealthInsurance,
     hasTermLife,
     totalLiquidSavings,
@@ -2154,6 +2196,7 @@ export function computeFinancialReport(ledger, options = {}) {
       premiumsMonthly,
       amortizedInsuranceAnnualTotal,
       normalizedPolicies,
+      insuranceSummary,
       grossMonthlyLiabilities,
       deduplicatedOverlapTotal: deduplication.totalDeduplicated,
       netMonthlyLiabilities,
@@ -2400,29 +2443,91 @@ function generateSuggestions(ctx) {
     }
   }
 
-  // 7. Insurance & Credit Card checks
+  // 7. Insurance, Expiry Status, Debt Protection & Credit Card checks
+  if (ctx.insuranceSummary?.expiredCount > 0) {
+    tips.push({
+      id: 'expired-insurance-policy',
+      priority: 'high',
+      category: 'Risk Protection',
+      title: `${ctx.insuranceSummary.expiredCount} insurance ${
+        ctx.insuranceSummary.expiredCount > 1 ? 'policies have' : 'policy has'
+      } expired (${ctx.insuranceSummary.expiredNames.slice(0, 2).join(', ')})`,
+      detail: 'Expired policies give zero active cover and drop your Stability Score. Renew or add your replacement insurer policy so coverage stays uninterrupted.',
+      impactMonthly: 0,
+      actionLabel: 'Review Policies',
+      targetTab: 'liabilities',
+    });
+  }
+
+  if (ctx.insuranceSummary?.expiringSoonCount > 0) {
+    tips.push({
+      id: 'expiring-soon-insurance',
+      priority: 'medium',
+      category: 'Risk Protection',
+      title: `Policy expiring within 30 days: ${ctx.insuranceSummary.expiringSoonNames[0]}`,
+      detail: 'Review renewal quotes before expiry to preserve waiting-period credits and continuous no-claim bonus.',
+      impactMonthly: 0,
+      actionLabel: 'Check Policies',
+      targetTab: 'liabilities',
+    });
+  }
+
   if (!ctx.hasHealthInsurance) {
     tips.push({
       id: 'missing-health-insurance',
       priority: 'high',
       category: 'Risk Protection',
-      title: 'No Health Insurance premium detected',
-      detail: 'A single hospitalization can wipe out your emergency savings and force high-interest debt. Add a dedicated health cover (₹10L+ base or super top-up) and log its annual/monthly premium here.',
+      title: 'No active Health Insurance policy detected',
+      detail: 'A single hospitalization can wipe out your emergency savings and force high-interest debt. Add a dedicated health cover (₹10L+ base or super top-up) even if paid annually or multi-year.',
       impactMonthly: 0,
-      actionLabel: 'Add Premium',
+      actionLabel: 'Add Policy',
+      targetTab: 'liabilities',
+    });
+  } else if (ctx.insuranceSummary?.healthSumInsured > 0 && ctx.insuranceSummary.healthSumInsured < 500000) {
+    tips.push({
+      id: 'health-cover-low',
+      priority: 'medium',
+      category: 'Risk Protection',
+      title: `Health cover is ${formatINR(ctx.insuranceSummary.healthSumInsured)} (consider ₹10L+ total)`,
+      detail: 'Metro medical inflation can exceed ₹5L on a single surgery. Adding a low-cost super top-up raises your Sum Insured without high premiums.',
+      impactMonthly: 0,
+      actionLabel: 'Update Policy',
       targetTab: 'liabilities',
     });
   }
 
   if (!ctx.hasTermLife && (ctx.loans.length > 0 || ctx.activeProductEmis.length > 0)) {
+    const shielded = ctx.insuranceSummary?.debtShieldedAmount || 0;
+    const unshielded = Math.max(0, (ctx.totalLoanPrincipal || 0) - shielded);
+    if (unshielded > 50000 || shielded === 0) {
+      tips.push({
+        id: 'missing-term-life',
+        priority: 'medium',
+        category: 'Risk Protection',
+        title:
+          shielded > 0
+            ? `${formatINR(unshielded)} loan balance lacks Term / Loan Protection`
+            : 'Consider Term Life cover alongside active loans',
+        detail:
+          shielded > 0
+            ? `Your Loan Protection covers ${formatINR(shielded)}, leaving ${formatINR(unshielded)} exposed. A pure Term Life policy (10–15x annual income) shields your family completely.`
+            : 'With active debt obligations, a pure Term Life policy (10–15x annual income) ensures liabilities never burden dependents.',
+        impactMonthly: 0,
+        actionLabel: 'Add Policy',
+        targetTab: 'liabilities',
+      });
+    }
+  }
+
+  if (ctx.insuranceSummary?.tax80dEligibleTotal > 0) {
     tips.push({
-      id: 'missing-term-life',
-      priority: 'medium',
-      category: 'Risk Protection',
-      title: 'Consider Term Life cover alongside active loans',
-      detail: 'With active debt obligations, a pure Term Life policy (10–15x annual income) ensures liabilities never burden dependents.',
+      id: 'tax-80d-insurance',
+      priority: 'info',
+      category: 'Tax Optimization (80D)',
+      title: `${formatINR(ctx.insuranceSummary.tax80dEligibleTotal)} eligible under Section 80D`,
+      detail: `Active health/critical policies qualify up to ₹25,000 deduction (old tax regime). Amortized cover cost across all policies is ${formatINR(ctx.insuranceSummary.amortizedAnnualTotal)}/yr.`,
       impactMonthly: 0,
-      actionLabel: 'Add Premium',
+      actionLabel: 'View Policies',
       targetTab: 'liabilities',
     });
   }
@@ -2796,6 +2901,15 @@ export function parseUniversalStatementText(rawText) {
  * @param {object} remoteLedger
  */
 export function mergeLedgers(localLedger, remoteLedger) {
+  if (localLedger?.meta?.isSampleData && remoteLedger && !remoteLedger?.meta?.isSampleData) {
+    return {
+      ...remoteLedger,
+      meta: {
+        ...(remoteLedger.meta || {}),
+        isSampleData: false,
+      },
+    };
+  }
   const localTs = localLedger?.meta?.updatedAt || new Date(0).toISOString();
   const remoteTs = remoteLedger?.meta?.updatedAt || new Date(0).toISOString();
   const preferRemoteProfile = Date.parse(remoteTs) >= Date.parse(localTs);
