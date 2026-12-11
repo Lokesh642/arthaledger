@@ -12,14 +12,47 @@ export function normalizeName(s) {
 }
 
 /**
- * Normalize insurance/other premium amount into a monthly equivalent.
- * @param {number} amount
- * @param {'monthly'|'quarterly'|'half_yearly'|'annual'} frequency
- * @returns {number}
+ * Compute policy duration in days when startDate & expiryDate are valid ISO dates.
  */
-export function toMonthlyPremium(amount, frequency) {
+function computePolicyDurationDays(startDate, expiryDate, frequency) {
+  if (startDate && expiryDate && /^\d{4}-\d{2}-\d{2}/.test(startDate) && /^\d{4}-\d{2}-\d{2}/.test(expiryDate)) {
+    const s = Date.parse(`${startDate.slice(0, 10)}T00:00:00Z`);
+    const e = Date.parse(`${expiryDate.slice(0, 10)}T00:00:00Z`);
+    if (!Number.isNaN(s) && !Number.isNaN(e) && e > s) {
+      return Math.max(1, Math.round((e - s) / 86400000));
+    }
+  }
+  switch (frequency) {
+    case 'monthly':
+      return 30.4375;
+    case 'quarterly':
+      return 91.3125;
+    case 'half_yearly':
+      return 182.625;
+    case 'multi_year':
+      return 730.5;
+    case 'single_one_time':
+    case 'annual':
+    default:
+      return 365.25;
+  }
+}
+
+/**
+ * Normalize insurance/other premium amount into a recurring monthly cash-outflow equivalent.
+ * Single / One-Time paid-up policies contribute ₹0 to recurring monthly outflow.
+ * Multi-Year policies amortize smoothly across policy duration in days.
+ */
+export function toMonthlyPremium(amount, frequency, startDate, expiryDate) {
   const val = Number(amount) || 0;
   switch (frequency) {
+    case 'single_one_time':
+      return 0;
+    case 'multi_year': {
+      const days = computePolicyDurationDays(startDate, expiryDate, 'multi_year');
+      const years = Math.max(1, days / 365.25);
+      return val / (years * 12);
+    }
     case 'quarterly':
       return val / 3;
     case 'half_yearly':
@@ -30,6 +63,82 @@ export function toMonthlyPremium(amount, frequency) {
     default:
       return val;
   }
+}
+
+/**
+ * Migrate legacy or partial insurance policies safely, deriving policyStatus,
+ * amortizedAnnualCost, and recurring monthlyCashOutflow.
+ */
+export function normalizePremiumPolicy(policy, refDate = new Date()) {
+  const billedAmount = Math.max(0, Number(policy?.billedAmount ?? policy?.amount) || 0);
+  const frequency = policy?.frequency || 'annual';
+  const startDate = policy?.startDate ? String(policy.startDate).slice(0, 10) : undefined;
+  const expiryDate = policy?.expiryDate ? String(policy.expiryDate).slice(0, 10) : undefined;
+  const nextDueDate =
+    frequency === 'single_one_time'
+      ? null
+      : policy?.nextDueDate
+      ? String(policy.nextDueDate).slice(0, 10)
+      : null;
+  const isAutoRenew =
+    policy?.isAutoRenew !== undefined ? Boolean(policy.isAutoRenew) : frequency !== 'single_one_time';
+  const durationDays = Math.round(computePolicyDurationDays(startDate, expiryDate, frequency));
+  const durationYears = Math.max(0.08, durationDays / 365.25);
+
+  // Effective annual protection cost across term (for Single / Multi-Year analytics)
+  let amortizedAnnualCost = 0;
+  if (frequency === 'single_one_time' || frequency === 'multi_year') {
+    amortizedAnnualCost = Math.round(billedAmount / durationYears);
+  } else {
+    amortizedAnnualCost = Math.round(toMonthlyPremium(billedAmount, frequency, startDate, expiryDate) * 12);
+  }
+
+  const monthlyCashOutflow = toMonthlyPremium(billedAmount, frequency, startDate, expiryDate);
+
+  const todayMs = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate()).getTime();
+  let policyStatus = 'Active';
+  if (expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+    const expMs = Date.parse(`${expiryDate}T00:00:00`);
+    if (!Number.isNaN(expMs)) {
+      const daysToExp = Math.round((expMs - todayMs) / 86400000);
+      if (daysToExp < 0) policyStatus = 'Expired';
+      else if (daysToExp <= 30) policyStatus = 'Expiring Soon';
+    }
+  }
+  if (policyStatus === 'Active' && startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    const startMs = Date.parse(`${startDate}T00:00:00`);
+    if (!Number.isNaN(startMs) && startMs > todayMs) {
+      policyStatus = 'Upcoming';
+    }
+  }
+
+  const rawCat = policy?.category || 'Other';
+  const category = rawCat === 'Motor' ? 'Motor / Vehicle' : rawCat;
+
+  return {
+    id: policy?.id || '',
+    policyName: policy?.policyName || 'Insurance Policy',
+    insurerName: policy?.insurerName || '',
+    category,
+    sumInsured: Math.max(0, Number(policy?.sumInsured) || 0),
+    billedAmount,
+    frequency,
+    startDate,
+    expiryDate,
+    nextDueDate,
+    isAutoRenew,
+    durationDays,
+    amortizedAnnualCost,
+    monthlyCashOutflow,
+    policyStatus,
+    policyNumber: policy?.policyNumber || '',
+    nomineeName: policy?.nomineeName || '',
+    linkedLiabilityOrAsset: policy?.linkedLiabilityOrAsset || '',
+    isAssignedToLender: Boolean(policy?.isAssignedToLender),
+    taxDeductibleAmount:
+      policy?.taxDeductibleAmount !== undefined ? Math.max(0, Number(policy.taxDeductibleAmount) || 0) : undefined,
+    waitingPeriodNotes: policy?.waitingPeriodNotes || '',
+  };
 }
 
 /**
@@ -970,14 +1079,37 @@ export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays
     });
   }
 
-  for (const prem of ledger?.premiums || []) {
-    if (prem.deletedAt || !prem.nextDueDate) continue;
+  for (const rawPrem of ledger?.premiums || []) {
+    if (rawPrem.deletedAt) continue;
+    const norm = normalizePremiumPolicy(rawPrem, today);
+    if (norm.frequency === 'single_one_time') {
+      // Only remind 30/15/7 days before expiryDate if Single/One-Time policy is marked renewable
+      if (norm.isAutoRenew && norm.expiryDate) {
+        const exp = new Date(`${norm.expiryDate}T00:00:00`);
+        if (!Number.isNaN(exp.getTime())) {
+          const diffDays = Math.round((exp.getTime() - today.getTime()) / 86400000);
+          if (diffDays >= 0 && diffDays <= Math.max(windowDays, 30)) {
+            items.push({
+              id: `due-prem-exp-${norm.id}`,
+              kind: 'Insurance',
+              title: `${norm.policyName} (Renewal / Expiry)`,
+              amount: norm.billedAmount,
+              dueDate: norm.expiryDate,
+              daysLeft: diffDays,
+              targetTab: 'liabilities',
+            });
+          }
+        }
+      }
+      continue;
+    }
+    if (!norm.nextDueDate) continue;
     pushIfInWindow({
-      id: `due-prem-${prem.id}`,
+      id: `due-prem-${norm.id}`,
       kind: 'Insurance',
-      title: prem.policyName,
-      amount: Number(prem.amount) || 0,
-      dueDate: prem.nextDueDate,
+      title: norm.policyName,
+      amount: norm.billedAmount,
+      dueDate: norm.nextDueDate,
       targetTab: 'liabilities',
     });
   }
@@ -1496,9 +1628,10 @@ export function computeFinancialReport(ledger, options = {}) {
     (s, r) => s + Math.max(0, Number(r.securityDeposit) || 0),
     0
   );
-  const premiumsMonthly = premiums.reduce(
-    (s, p) => s + toMonthlyPremium(p.amount, p.frequency),
-    0
+  const normalizedPolicies = premiums.map((p) => normalizePremiumPolicy(p, nowRef));
+  const premiumsMonthly = normalizedPolicies.reduce((s, p) => s + p.monthlyCashOutflow, 0);
+  const amortizedInsuranceAnnualTotal = Math.round(
+    normalizedPolicies.reduce((s, p) => s + p.amortizedAnnualCost, 0)
   );
 
   // Paid bills already cleared for this cycle — exclude paid CC bills from unpaid monthly burden
@@ -2019,6 +2152,8 @@ export function computeFinancialReport(ledger, options = {}) {
       ccBillsUnpaid,
       rentMonthly,
       premiumsMonthly,
+      amortizedInsuranceAnnualTotal,
+      normalizedPolicies,
       grossMonthlyLiabilities,
       deduplicatedOverlapTotal: deduplication.totalDeduplicated,
       netMonthlyLiabilities,
@@ -3728,4 +3863,295 @@ export function findDuplicateCreditCardBillIds(creditCardBills = []) {
   }
 
   return toDelete;
+}
+
+const INSURER_PATTERNS = [
+  ['HDFC ERGO', /\bhdfc\s*ergo\b/i],
+  ['HDFC Life', /\bhdfc\s*life\b/i],
+  ['ICICI Lombard', /\bicici\s*lombard\b/i],
+  ['ICICI Prudential', /\bicici\s*pru(?:dential)?\b/i],
+  ['Star Health', /\bstar\s*health\b/i],
+  ['Care Health', /\bcare\s*health\b|\breligare\b/i],
+  ['Niva Bupa', /\bniva\s*bupa\b|\bmax\s*bupa\b/i],
+  ['SBI Life', /\bsbi\s*life\b/i],
+  ['SBI General', /\bsbi\s*general\b/i],
+  ['Tata AIG', /\btata\s*aig\b/i],
+  ['Tata AIA', /\btata\s*aia\b/i],
+  ['Bajaj Allianz', /\bbajaj\s*allianz\b/i],
+  ['Go Digit', /\b(?:go\s*)?digit\b/i],
+  ['Acko', /\backo\b/i],
+  ['Kotak General / Life', /\bkotak\s*(?:mahindra\s*)?(?:general|life)\b/i],
+  ['Chola MS', /\bchola(?:mandalam)?\s*ms\b/i],
+  ['ManipalCigna', /\bmanipal\s*cigna\b/i],
+  ['Aditya Birla', /\baditya\s*birla\b/i],
+  ['LIC of India', /\b(?:lic\s*of\s*india|life\s*insurance\s*corporation)\b/i],
+  ['New India Assurance', /\bnew\s*india\s*assurance\b/i],
+  ['United India Insurance', /\bunited\s*india\b/i],
+];
+
+function parseIndianPolicyDate(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+
+  const iso = txt.match(/\b(20\d{2}|19\d{2})-(\d{2})-(\d{2})\b/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+
+  const dmy = txt.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](20\d{2}|19\d{2})\b/);
+  if (dmy) {
+    const dd = Number(dmy[1]);
+    const mm = Number(dmy[2]);
+    const yyyy = dmy[3];
+    if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) {
+      return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+
+  const word = txt.match(
+    /\b(\d{1,2})(?:st|nd|rd|th)?[\s\-]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[,\s\-]*(20\d{2}|19\d{2})\b/i
+  );
+  if (word) {
+    const dd = String(Number(word[1])).padStart(2, '0');
+    const mm = FULL_MONTH_MAP[word[2].toLowerCase()];
+    if (mm) return `${word[3]}-${mm}-${dd}`;
+  }
+  return '';
+}
+
+function parseAmountValue(rawStr) {
+  const num = Number(String(rawStr || '').replace(/,/g, ''));
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+/**
+ * Extract structured Indian insurance policy details from PDF/OCR/pasted text
+ * while separating Total Premium (incl. GST) vs Base Premium vs Sum Insured vs Loan Amount.
+ * @param {string} rawText
+ * @param {Array} [existingLoans]
+ */
+export function parseInsurancePolicyText(rawText, existingLoans = []) {
+  const text = String(rawText || '').replace(/\r/g, '\n');
+  const normSpace = text.replace(/\s+/g, ' ').trim();
+  if (!normSpace) {
+    return {
+      policyName: '',
+      insurerName: '',
+      category: 'Health',
+      sumInsured: 0,
+      billedAmount: 0,
+      frequency: 'annual',
+      startDate: '',
+      expiryDate: '',
+      nextDueDate: null,
+      isAutoRenew: true,
+      policyNumber: '',
+      nomineeName: '',
+      linkedLiabilityOrAsset: '',
+      isAssignedToLender: false,
+      taxDeductibleAmount: 0,
+      waitingPeriodNotes: '',
+      lowConfidenceFields: ['policyName', 'billedAmount', 'sumInsured', 'startDate', 'expiryDate', 'nomineeName'],
+      rawTextMatched: false,
+    };
+  }
+
+  // 1. Insurer Detection
+  let insurerName = '';
+  for (const [label, rx] of INSURER_PATTERNS) {
+    if (rx.test(text)) {
+      insurerName = label;
+      break;
+    }
+  }
+
+  // 2. Policy Name Detection
+  let policyName = '';
+  const prodMatch = text.match(
+    /(?:plan\s*name|product\s*name|policy\s*name|scheme\s*name)\s*[:\-]+\s*([^\n]{3,75})/i
+  );
+  if (prodMatch) {
+    policyName = prodMatch[1].replace(/\s+/g, ' ').trim();
+  } else {
+    const knownPlanMatch = text.match(
+      /\b(sarv\s*suraksha(?:\s*plus)?|optima\s*(?:secure|restore)|health\s*(?:shield|companion|premia|assure)|group\s*credit\s*protect(?:ion)?|home\s*credit\s*assure|click\s*2\s*protect(?:\s*super)?|iProtect\s*smart|jeevan\s*(?:anand|umang|labh)|saral\s*jeevan\s*bima|arogya\s*sanjeevani)\b/i
+    );
+    if (knownPlanMatch) {
+      policyName = insurerName ? `${insurerName} ${knownPlanMatch[1].trim()}` : knownPlanMatch[1].trim();
+    } else if (insurerName) {
+      policyName = `${insurerName} Protection Plan`;
+    }
+  }
+
+  // 3. Category Classification
+  let category = 'Health';
+  if (/credit\s*protect|loan\s*protect|sarv\s*suraksha|emi\s*protect|master\s*policyholder|hypothecat/i.test(text)) {
+    category = 'Loan / Credit Protection';
+  } else if (/critical\s*illness/i.test(text)) {
+    category = 'Critical Illness';
+  } else if (/personal\s*accident|accidental\s*death/i.test(text)) {
+    category = 'Personal Accident';
+  } else if (/two[\s\-]?wheeler|motor\s*(?:package|secure)|private\s*car|\bidv\b|chassis\s*no|registration\s*no/i.test(text)) {
+    category = 'Motor / Vehicle';
+  } else if (/cyber\s*(?:safe|shield|insurance)|fraud\s*protect/i.test(text)) {
+    category = 'Cyber / Fraud';
+  } else if (/endowment|ulip|unit\s*linked|money\s*back|jeevan\s*(?:anand|umang|labh)|maturity\s*benefit/i.test(text)) {
+    category = 'Endowment/ULIP';
+  } else if (/home\s*(?:shield|protect|insurance)|property\s*insurance|bharat\s*griha/i.test(text)) {
+    category = 'Home / Property';
+  } else if (/term\s*(?:life|plan|assurance)|click\s*2\s*protect|iprotect|jeevan\s*amar/i.test(text)) {
+    category = 'Term Life';
+  } else if (/health|mediclaim|hospitalization|80d|arogya/i.test(text)) {
+    category = 'Health';
+  }
+
+  // 4. Separate Sum Insured vs Total Premium (incl. GST) vs Base Premium vs 80D Tax Amount
+  const sumInsuredMatch = text.match(
+    /(?:sum\s*(?:insured|assured)|total\s*cover(?:age)?|policy\s*coverage|benefit\s*cover|base\s*sum\s*insured|\bidv\b(?:\s*\(insured\s*declared\s*value\))?)(?:\s*\([^)]{1,35}\))?\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  const sumInsured = sumInsuredMatch ? parseAmountValue(sumInsuredMatch[1]) : 0;
+
+  const totalPremMatch = text.match(
+    /(?:total\s*(?:premium(?:\s*(?:paid|payable|amount))?|amount\s*(?:paid|payable))|gross\s*premium|final\s*premium|premium\s*(?:inclusive|incl\.?)\s*of\s*(?:gst|tax(?:es)?)|total\s*bill(?:ed)?\s*amount)(?:\s*\([^)]{1,35}\))?\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  const basePremMatch = text.match(
+    /(?:base|basic|net|installment)\s*premium(?:\s*\([^)]{1,35}\))?\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  const genericPremMatch = !totalPremMatch && !basePremMatch
+    ? text.match(
+        /(?:premium\s*(?:paid|amount)|annual\s*premium|single\s*premium)(?:\s*\([^)]{1,35}\))?\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+      )
+    : null;
+
+  const billedAmount = totalPremMatch
+    ? parseAmountValue(totalPremMatch[1])
+    : genericPremMatch
+    ? parseAmountValue(genericPremMatch[1])
+    : basePremMatch
+    ? parseAmountValue(basePremMatch[1])
+    : 0;
+  const basePremium = basePremMatch ? parseAmountValue(basePremMatch[1]) : undefined;
+
+  const taxMatch = text.match(
+    /(?:section\s*80\s*[dc]|eligible\s*(?:for\s*)?80\s*[dc]|tax\s*(?:deduct(?:ible|ion)|certificate)\s*(?:amount|under\s*80\s*[dc])?)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)/i
+  );
+  const taxDeductibleAmount = taxMatch ? parseAmountValue(taxMatch[1]) : 0;
+
+  // 5. Dates (Start Date, Expiry Date, Next Due Date)
+  const startMatch = text.match(
+    /(?:policy\s*(?:start|inception|commencement)\s*date|risk\s*(?:start|commencement)\s*date|period\s*of\s*insurance\s*from|valid\s*from|effective\s*from|cover\s*start\s*date)\s*[:\-]?\s*([^\n]{6,28})/i
+  );
+  const expiryMatch = text.match(
+    /(?:policy\s*(?:end|expiry|expiration|maturity)\s*date|cover\s*end\s*date|valid\s*(?:till|up\s*to|upto|to)|expiry\s*date|\bto\s*[:\-]?\s*(?=\d))\s*[:\-]?\s*([^\n]{6,28})/i
+  );
+  const nextDueMatch = text.match(
+    /(?:next\s*(?:premium\s*)?due\s*date|renewal\s*due\s*date|premium\s*due\s*date)\s*[:\-]?\s*([^\n]{6,28})/i
+  );
+
+  // Also check inline range "from DD/MM/YYYY to DD/MM/YYYY"
+  const rangeMatch = text.match(
+    /\bfrom\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+[,\s]*\d{4})\s+(?:to|till|-)\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+[,\s]*\d{4})/i
+  );
+
+  let startDate = startMatch ? parseIndianPolicyDate(startMatch[1]) : '';
+  let expiryDate = expiryMatch ? parseIndianPolicyDate(expiryMatch[1]) : '';
+  if (rangeMatch) {
+    if (!startDate) startDate = parseIndianPolicyDate(rangeMatch[1]);
+    if (!expiryDate) expiryDate = parseIndianPolicyDate(rangeMatch[2]);
+  }
+  let nextDueDate = nextDueMatch ? parseIndianPolicyDate(nextDueMatch[1]) : null;
+
+  // 6. Frequency & Span Detection (> 366 days -> Single / Multi-Year)
+  const durationDays =
+    startDate && expiryDate ? computePolicyDurationDays(startDate, expiryDate, 'annual') : 0;
+
+  let frequency = 'annual';
+  if (/premium\s*frequency\s*[:\-]?\s*single|single\s*(?:premium|pay)|one[\s\-]?time\s*(?:paid|premium)?|paid[\s\-]?up/i.test(text)) {
+    frequency = 'single_one_time';
+  } else if (/premium\s*frequency\s*[:\-]?\s*monthly|\bmonthly\s*mode\b/i.test(text)) {
+    frequency = 'monthly';
+  } else if (/premium\s*frequency\s*[:\-]?\s*quarterly|\bquarterly\s*mode\b/i.test(text)) {
+    frequency = 'quarterly';
+  } else if (/half[\s\-]?yearly|semi[\s\-]?annual/i.test(text)) {
+    frequency = 'half_yearly';
+  } else if (durationDays > 366) {
+    frequency = /multi[\s\-]?year|recurring\s*multi/i.test(text) ? 'multi_year' : 'single_one_time';
+  }
+
+  const isAutoRenew = frequency !== 'single_one_time' || /\bauto[\s\-]?renew(?:al)?\s*(?:yes|enabled|on|active)\b/i.test(text);
+  if (frequency === 'single_one_time') {
+    nextDueDate = null;
+  }
+
+  // 7. Policy Number, Nominee, Lender Assignment, Waiting Period Notes
+  const polNumMatch = text.match(
+    /(?:policy|certificate(?:\s*of\s*insurance)?|master\s*policy)\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9\/\-]{5,32})/i
+  );
+  const policyNumber = polNumMatch ? polNumMatch[1].trim() : '';
+
+  const nomMatch = text.match(
+    /(?:nominee\s*(?:name)?|beneficiary\s*(?:name)?)\s*[:\-]+\s*([A-Za-z][A-Za-z .]{1,45})/i
+  );
+  const nomineeName = nomMatch
+    ? nomMatch[1].replace(/\b(relationship|age|dob|share|percentage|date)\b.*$/i, '').trim()
+    : '';
+
+  const masterBankMatch = text.match(
+    /(?:master\s*policyholder|hypothecat(?:ed|ion)\s*(?:to|with)|assigned\s*(?:to|in\s*favou?r\s*of)|financier\s*(?:name)?|lender)\s*[:\-]+\s*([^\n]{2,65})/i
+  );
+  const isAssignedToLender = Boolean(
+    masterBankMatch ||
+      /\b(?:payout\s*to\s*lender|assigned\s*to\s*(?:bank|lender|hdfc|icici|sbi|axis|canara|bajaj)|master\s*policyholder)\b/i.test(
+        text
+      )
+  );
+  let linkedLiabilityOrAsset = masterBankMatch ? masterBankMatch[1].replace(/\s+/g, ' ').trim() : '';
+  if (Array.isArray(existingLoans) && existingLoans.length > 0 && (isAssignedToLender || linkedLiabilityOrAsset)) {
+    const hay = `${linkedLiabilityOrAsset} ${text}`.toLowerCase();
+    const matchedLoan = existingLoans.find((l) => {
+      if (!l?.name || l.deletedAt) return false;
+      const firstWord = String(l.name).toLowerCase().split(/\s+/)[0];
+      return firstWord.length >= 3 && hay.includes(firstWord);
+    });
+    if (matchedLoan) {
+      linkedLiabilityOrAsset = `${matchedLoan.name}${masterBankMatch ? ` (${masterBankMatch[1].trim()})` : ''}`;
+    }
+  }
+
+  const waitingLines = text
+    .split(/\n/)
+    .map((l) => l.trim())
+    .filter((l) => /\b(waiting\s*period|ped|pre[\-\s]?existing|deductible|co[\-\s]?pay|survival\s*period|exclusion)\b/i.test(l))
+    .slice(0, 3);
+  const waitingPeriodNotes = waitingLines.join(' · ').slice(0, 220);
+
+  const lowConfidenceFields = [];
+  if (!policyName) lowConfidenceFields.push('policyName');
+  if (!billedAmount) lowConfidenceFields.push('billedAmount');
+  if (!sumInsured) lowConfidenceFields.push('sumInsured');
+  if (!startDate) lowConfidenceFields.push('startDate');
+  if (!expiryDate) lowConfidenceFields.push('expiryDate');
+  if (frequency !== 'single_one_time' && !nextDueDate) lowConfidenceFields.push('nextDueDate');
+  if (!nomineeName) lowConfidenceFields.push('nomineeName');
+  if (!policyNumber) lowConfidenceFields.push('policyNumber');
+
+  return {
+    policyName,
+    insurerName,
+    category,
+    sumInsured,
+    billedAmount,
+    basePremium,
+    frequency,
+    startDate,
+    expiryDate,
+    nextDueDate,
+    isAutoRenew,
+    policyNumber,
+    nomineeName,
+    linkedLiabilityOrAsset,
+    isAssignedToLender,
+    taxDeductibleAmount,
+    waitingPeriodNotes,
+    lowConfidenceFields,
+    rawTextMatched: true,
+  };
 }

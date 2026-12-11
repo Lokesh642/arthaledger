@@ -21,7 +21,7 @@ import {
   findDuplicateCreditCardBillIds,
   formatINR,
   formatMonthLabel,
-  toMonthlyPremium,
+  normalizePremiumPolicy,
 } from '../../shared/financeEngine';
 import { scanGmailCreditCardStatements } from '../services/gmailReceiptSync';
 import type {
@@ -914,7 +914,8 @@ export const LiabilitiesTab: React.FC<Props> = ({
                   <div>
                     <h3>Insurance &amp; Protection Plans</h3>
                     <p className="muted-sm">
-                      Monthly equivalent: {formatINR(liabilities.premiumsMonthly)}/mo
+                      Recurring outflow: {formatINR(liabilities.premiumsMonthly)}/mo · Amortized
+                      annual cover cost: {formatINR(liabilities.amortizedInsuranceAnnualTotal)}/yr
                     </p>
                   </div>
                 </div>
@@ -927,21 +928,68 @@ export const LiabilitiesTab: React.FC<Props> = ({
               ) : (
                 <div className="compact-list">
                   {activePremiums.map((p) => {
-                    const monthlyEq = toMonthlyPremium(p.amount, p.frequency);
+                    const norm = normalizePremiumPolicy(p);
+                    const freqLabel =
+                      norm.frequency === 'single_one_time'
+                        ? 'Single / One-Time'
+                        : norm.frequency === 'multi_year'
+                        ? 'Multi-Year'
+                        : norm.frequency.replace('_', '-');
                     return (
                       <div key={p.id} className="compact-item">
                         <div>
-                          <strong>{p.policyName}</strong>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <strong>{norm.policyName}</strong>
+                            <span
+                              className={
+                                norm.policyStatus === 'Expired'
+                                  ? 'pill-danger'
+                                  : norm.policyStatus === 'Expiring Soon'
+                                  ? 'pill-warn'
+                                  : 'pill-good'
+                              }
+                            >
+                              {norm.policyStatus}
+                            </span>
+                            {norm.isAssignedToLender && (
+                              <span className="pill-neutral">Lender Assigned</span>
+                            )}
+                          </div>
                           <div className="muted-xs">
-                            {p.category} · {formatINR(p.amount)} ({p.frequency}) · Next{' '}
-                            {p.nextDueDate}
+                            {norm.insurerName ? `${norm.insurerName} · ` : ''}
+                            {norm.category}
+                            {norm.sumInsured > 0 ? ` · Cover ${formatINR(norm.sumInsured)}` : ''} ·{' '}
+                            {formatINR(norm.billedAmount)} ({freqLabel})
+                            {norm.frequency === 'single_one_time'
+                              ? norm.expiryDate
+                                ? ` · Paid-Up until ${norm.expiryDate}`
+                                : ' · Paid-Up'
+                              : norm.nextDueDate
+                              ? ` · Next ${norm.nextDueDate}`
+                              : ''}
                             {p.category === 'Endowment/ULIP' && p.payoutDate
                               ? ` · Payout ${formatINR(p.expectedPayoutAmount || 0)} on ${p.payoutDate} (in Wealth)`
                               : ''}
                           </div>
+                          {(norm.linkedLiabilityOrAsset || norm.nomineeName) && (
+                            <div className="muted-xs">
+                              {norm.linkedLiabilityOrAsset ? `Linked: ${norm.linkedLiabilityOrAsset}` : ''}
+                              {norm.linkedLiabilityOrAsset && norm.nomineeName ? ' · ' : ''}
+                              {norm.nomineeName ? `Nominee: ${norm.nomineeName}` : ''}
+                            </div>
+                          )}
                         </div>
                         <div className="compact-right">
-                          <strong className="tabular">{formatINR(monthlyEq)}/mo</strong>
+                          <div className="tabular" style={{ textAlign: 'right' }}>
+                            <strong>
+                              {norm.frequency === 'single_one_time'
+                                ? `${formatINR(norm.amortizedAnnualCost)}/yr`
+                                : `${formatINR(norm.monthlyCashOutflow)}/mo`}
+                            </strong>
+                            {norm.frequency === 'single_one_time' && (
+                              <div className="muted-xs">₹0/mo recurring</div>
+                            )}
+                          </div>
                           <button
                             className="icon-btn"
                             title="Edit policy"

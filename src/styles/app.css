@@ -2529,3 +2529,13 @@ body:has(.modal-backdrop) .quick-fab {
   flex-direction: column;
   gap: 4px;
 }
+
+.field-review input,
+.field-review select {
+  border-color: rgba(251, 191, 36, 0.75) !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.16);
+}
+
+.field-review {
+  color: var(--amber) !important;
+}

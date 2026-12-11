@@ -304,6 +304,62 @@ export interface ParsedCreditCardBillCandidate {
   subject: string;
 }
 
+export interface NormalizedPremiumPolicy {
+  id: string;
+  policyName: string;
+  insurerName: string;
+  category: string;
+  sumInsured: number;
+  billedAmount: number;
+  frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual' | 'multi_year' | 'single_one_time';
+  startDate?: string;
+  expiryDate?: string;
+  nextDueDate: string | null;
+  isAutoRenew: boolean;
+  durationDays: number;
+  amortizedAnnualCost: number;
+  monthlyCashOutflow: number;
+  policyStatus: 'Active' | 'Expiring Soon' | 'Expired' | 'Upcoming';
+  policyNumber?: string;
+  nomineeName?: string;
+  linkedLiabilityOrAsset?: string;
+  isAssignedToLender: boolean;
+  taxDeductibleAmount?: number;
+  waitingPeriodNotes?: string;
+}
+
+export interface ParsedInsurancePolicyResult {
+  policyName: string;
+  insurerName: string;
+  category:
+    | 'Health'
+    | 'Term Life'
+    | 'Motor / Vehicle'
+    | 'Personal Accident'
+    | 'Critical Illness'
+    | 'Loan / Credit Protection'
+    | 'Cyber / Fraud'
+    | 'Endowment/ULIP'
+    | 'Home / Property'
+    | 'Other';
+  sumInsured: number;
+  billedAmount: number;
+  basePremium?: number;
+  frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual' | 'multi_year' | 'single_one_time';
+  startDate: string;
+  expiryDate: string;
+  nextDueDate: string | null;
+  isAutoRenew: boolean;
+  policyNumber: string;
+  nomineeName: string;
+  linkedLiabilityOrAsset: string;
+  isAssignedToLender: boolean;
+  taxDeductibleAmount: number;
+  waitingPeriodNotes: string;
+  lowConfidenceFields: string[];
+  rawTextMatched: boolean;
+}
+
 export interface FinancialReport {
   activeMonth: string;
   profile: {
@@ -329,6 +385,8 @@ export interface FinancialReport {
     ccBillsUnpaid: number;
     rentMonthly: number;
     premiumsMonthly: number;
+    amortizedInsuranceAnnualTotal: number;
+    normalizedPolicies: NormalizedPremiumPolicy[];
     grossMonthlyLiabilities: number;
     deduplicatedOverlapTotal: number;
     netMonthlyLiabilities: number;
@@ -469,8 +527,15 @@ export function findDuplicateCreditCardBillIds(creditCardBills?: any[]): string[
 export function computeLoanPrincipalRemaining(loan: any, refDate?: Date): number;
 export function toMonthlyPremium(
   amount: number,
-  frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual'
+  frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual' | 'multi_year' | 'single_one_time',
+  startDate?: string,
+  expiryDate?: string
 ): number;
+export function normalizePremiumPolicy(policy: any, refDate?: Date): NormalizedPremiumPolicy;
+export function parseInsurancePolicyText(
+  rawText: string,
+  existingLoans?: any[]
+): ParsedInsurancePolicyResult;
 export function formatINR(amount: number): string;
 export function formatMonthLabel(ym?: string): string;
 export function computeDeduplication(productEmis: any[], creditCardBills: any[]): DeduplicationResult;

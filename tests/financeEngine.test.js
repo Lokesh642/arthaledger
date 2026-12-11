@@ -27,8 +27,10 @@ import {
   formatMonthLabel,
   GRAMS_PER_POUN,
   mergeLedgers,
+  normalizePremiumPolicy,
   parseGmailCreditCardBill,
   parseGmailReceiptMessage,
+  parseInsurancePolicyText,
   parseQuickCommerceText,
   parseSmsBackupXmlOrText,
   parseSmsTransactionMessage,
@@ -1036,6 +1038,107 @@ describe('Finance Engine — Deduplication & Calculations', () => {
     });
     assert.equal(merged.meta.gmailLastSyncedAt, '2026-12-11T09:00:00Z');
     assert.equal(merged.meta.ccGmailLastSyncedAt, '2026-12-11T10:30:00Z');
+  });
+
+  it('normalizes Single/Multi-Year insurance policies, amortizes annual cover cost, derives status, and parses policy documents', () => {
+    const singlePolicy = {
+      id: 'ins-sarv',
+      policyName: 'HDFC ERGO Sarv Suraksha Plus',
+      insurerName: 'HDFC ERGO',
+      category: 'Loan / Credit Protection',
+      sumInsured: 500000,
+      billedAmount: 11800,
+      amount: 11800,
+      frequency: 'single_one_time',
+      startDate: '2025-01-01',
+      expiryDate: '2030-01-01',
+      nextDueDate: null,
+      isAutoRenew: false,
+      linkedLiabilityOrAsset: 'HDFC Personal Loan',
+      isAssignedToLender: true,
+    };
+
+    const norm = normalizePremiumPolicy(singlePolicy, new Date('2026-12-11T00:00:00'));
+    assert.equal(norm.monthlyCashOutflow, 0);
+    assert.equal(norm.policyStatus, 'Active');
+    // 5-year paid-up ₹11,800 -> ~₹2,360/yr amortized protection cost
+    assert.ok(norm.amortizedAnnualCost > 2300 && norm.amortizedAnnualCost < 2400);
+
+    const expiringRenewable = normalizePremiumPolicy(
+      {
+        id: 'ins-exp',
+        policyName: 'Bike 3-Yr Third Party',
+        category: 'Motor / Vehicle',
+        billedAmount: 3600,
+        frequency: 'single_one_time',
+        startDate: '2023-12-25',
+        expiryDate: '2026-12-25',
+        isAutoRenew: true,
+      },
+      new Date('2026-12-11T00:00:00')
+    );
+    assert.equal(expiringRenewable.policyStatus, 'Expiring Soon');
+
+    // Upcoming dues exclude non-renewable Single/One-Time, but fire expiry reminder when renewable
+    const dues = computeUpcomingDueDates(
+      {
+        premiums: [
+          singlePolicy,
+          {
+            id: 'ins-exp',
+            policyName: 'Bike 3-Yr Third Party',
+            category: 'Motor / Vehicle',
+            billedAmount: 3600,
+            frequency: 'single_one_time',
+            startDate: '2023-12-25',
+            expiryDate: '2026-12-25',
+            isAutoRenew: true,
+          },
+        ],
+      },
+      new Date('2026-12-11T00:00:00'),
+      15
+    );
+    assert.equal(dues.length, 1);
+    assert.ok(dues[0].title.includes('Bike 3-Yr Third Party'));
+    assert.equal(dues[0].daysLeft, 14);
+
+    // Report excludes Single/One-Time from recurring premiumsMonthly while preserving amortized annual metric
+    const rep = computeFinancialReport({
+      profile: { userName: 'Loki', monthlyIncome: 100000, liquidSavings: 100000 },
+      premiums: [singlePolicy],
+    });
+    assert.equal(rep.liabilities.premiumsMonthly, 0);
+    assert.equal(rep.liabilities.amortizedInsuranceAnnualTotal, norm.amortizedAnnualCost);
+
+    // Policy PDF / Screenshot text parser
+    const parsedDoc = parseInsurancePolicyText(
+      `HDFC ERGO General Insurance
+       Product Name: Sarv Suraksha Plus
+       Policy Number: 29502099887700
+       Master Policyholder: HDFC Bank Personal Loan
+       Sum Insured: Rs. 5,00,000
+       Base Premium: Rs. 10,000.00
+       Total Premium Payable (incl. GST): Rs. 11,800.00
+       Premium Frequency: Single
+       Policy Start Date: 15/05/2025
+       Policy End Date: 14/05/2030
+       Eligible for Section 80D: Rs. 5,900.00
+       Waiting Period: 24 months PED exclusion`,
+      [{ id: 'l1', name: 'HDFC Personal Loan' }]
+    );
+    assert.equal(parsedDoc.insurerName, 'HDFC ERGO');
+    assert.equal(parsedDoc.category, 'Loan / Credit Protection');
+    assert.equal(parsedDoc.sumInsured, 500000);
+    assert.equal(parsedDoc.billedAmount, 11800);
+    assert.equal(parsedDoc.frequency, 'single_one_time');
+    assert.equal(parsedDoc.startDate, '2025-05-15');
+    assert.equal(parsedDoc.expiryDate, '2030-05-14');
+    assert.equal(parsedDoc.nextDueDate, null);
+    assert.equal(parsedDoc.isAssignedToLender, true);
+    assert.ok(parsedDoc.linkedLiabilityOrAsset.includes('HDFC Personal Loan'));
+    assert.equal(parsedDoc.taxDeductibleAmount, 5900);
+    assert.ok(parsedDoc.lowConfidenceFields.includes('nomineeName'));
   });
 });
 

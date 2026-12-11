@@ -101,14 +101,46 @@ export interface RentItem extends SyncMetaFields {
   securityDeposit: number;
 }
 
+export type PremiumCategory =
+  | 'Health'
+  | 'Term Life'
+  | 'Motor'
+  | 'Motor / Vehicle'
+  | 'Personal Accident'
+  | 'Critical Illness'
+  | 'Loan / Credit Protection'
+  | 'Cyber / Fraud'
+  | 'Endowment/ULIP'
+  | 'Home / Property'
+  | 'Other';
+
+export type PremiumFrequency =
+  | 'monthly'
+  | 'quarterly'
+  | 'half_yearly'
+  | 'annual'
+  | 'multi_year'
+  | 'single_one_time';
+
 export interface PremiumItem extends SyncMetaFields {
   id: string;
   policyName: string;
-  category: 'Health' | 'Term Life' | 'Motor' | 'Endowment/ULIP' | 'Other';
+  insurerName?: string;
+  category: PremiumCategory;
+  sumInsured?: number;
+  billedAmount?: number;
   amount: number;
-  frequency: 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
-  nextDueDate: string;
+  frequency: PremiumFrequency;
   startDate?: string;
+  expiryDate?: string;
+  nextDueDate?: string | null;
+  isAutoRenew?: boolean;
+  policyNumber?: string;
+  nomineeName?: string;
+  linkedLiabilityOrAsset?: string;
+  isAssignedToLender?: boolean;
+  taxDeductibleAmount?: number;
+  waitingPeriodNotes?: string;
   payoutDate?: string;
   expectedPayoutAmount?: number;
 }
