@@ -13,6 +13,9 @@ import {
   computeLoanPrepaymentPlan,
   computeLoanPrincipalRemaining,
   computeAccountLiquidBreakdown,
+  computeChitEndDate,
+  computeChitFundItemSummary,
+  computeChitsSummary,
   computeEndowmentWealthSummary,
   computeGoalsSummary,
   computeMetalPurityFactor,
@@ -1281,5 +1284,83 @@ describe('HTTP API Server Integration', () => {
       await new Promise((resolve) => server.close(resolve));
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('v6.8 Auction / ROSCA Chit Fund Tracker', () => {
+  it('computes auto end date, sums all entered dues through chit end for Profit %, and guards Available Cash', () => {
+    assert.equal(computeChitEndDate('2025-01-10', 20), '2026-08-10');
+    assert.equal(computeChitEndDate('2026-01-31', 2), '2026-02-28');
+
+    const refDate = new Date(2026, 11, 13); // 2026-12-13
+    const pastTakenChit = {
+      id: 'chit-past',
+      name: 'Friends 2L Auction Chit',
+      chitAmount: 200000,
+      startDate: '2025-01-10',
+      tenureMonths: 20,
+      alreadyReceived: true,
+      receivedAmount: 167000,
+      includeInAvailableCash: true, // must still stay 0 because alreadyReceived is true
+      monthlyDues: [
+        { monthIndex: 1, month: '2025-01', dueAmount: 9350, isPaid: true },
+        { monthIndex: 2, month: '2025-02', dueAmount: 8100, isPaid: true },
+        { monthIndex: 3, month: '2025-03', dueAmount: 8550, isPaid: true },
+        // Post-prize remaining dues through chit end:
+        { monthIndex: 4, month: '2025-04', dueAmount: 134000, isPaid: true },
+      ],
+    };
+
+    const pastSummary = computeChitFundItemSummary(pastTakenChit, refDate);
+    assert.equal(pastSummary.endDate, '2026-08-10');
+    assert.equal(pastSummary.baseMonthlyShare, 10000);
+    assert.equal(pastSummary.totalPaidDues, 160000);
+    assert.equal(pastSummary.receivedAmount, 167000);
+    assert.equal(pastSummary.profitAmount, 7000);
+    assert.equal(pastSummary.profitPct, 4.38);
+    assert.equal(pastSummary.availableCashContribution, 0);
+
+    const futureSavingsChit = {
+      id: 'chit-future',
+      name: 'New 2026 Dec Chit',
+      chitAmount: 100000,
+      startDate: '2026-12-20',
+      tenureMonths: 10,
+      alreadyReceived: false,
+      includeInAvailableCash: true,
+      monthlyDues: [{ monthIndex: 1, month: '2026-12', dueAmount: 9200, isPaid: true }],
+    };
+
+    const chitsRollup = computeChitsSummary([pastTakenChit, futureSavingsChit], refDate);
+    assert.equal(chitsRollup.totalPaidDues, 169200);
+    assert.equal(chitsRollup.totalReceivedAmount, 167000);
+    assert.equal(chitsRollup.chitAvailableCash, 9200);
+
+    const report = computeFinancialReport({
+      meta: { isSampleData: false },
+      profile: { userName: 'Loki', monthlyIncome: 95000, targetEmergencyMonths: 6 },
+      loans: [],
+      productEmis: [],
+      creditCardBills: [],
+      rents: [],
+      premiums: [],
+      savingsAccounts: [
+        { id: 'sav-1', accountName: 'Bank', bucketType: 'Emergency Fund', balance: 50000, monthlyContribution: 0, interestRate: 3 },
+      ],
+      investments: [],
+      quickCommerceOrders: [],
+      otherExpenses: [],
+      friendTransactions: [],
+      goals: [],
+      chitFunds: [pastTakenChit, futureSavingsChit],
+    });
+    assert.equal(report.savingsAndInvestments.chitSummary.chitAvailableCash, 9200);
+    assert.equal(report.savingsAndInvestments.totalLiquidSavings, 59200);
+
+    const merged = mergeLedgers(
+      { meta: { isSampleData: false }, chitFunds: [pastTakenChit] },
+      { meta: { isSampleData: false }, chitFunds: [pastTakenChit, futureSavingsChit] }
+    );
+    assert.equal(merged.chitFunds.length, 2);
   });
 });

@@ -49,12 +49,12 @@ export interface CreditUtilizationSummary {
 
 export interface UpcomingDueItem {
   id: string;
-  kind: 'Credit Card' | 'Loan' | 'Gadget EMI' | 'Rent' | 'Insurance' | 'Friend';
+  kind: 'Credit Card' | 'Loan' | 'Gadget EMI' | 'Rent' | 'Insurance' | 'Friend' | 'Chit';
   title: string;
   amount: number;
   dueDate: string;
   daysLeft: number;
-  targetTab: 'liabilities' | 'friends';
+  targetTab: 'liabilities' | 'friends' | 'investments';
 }
 
 export interface MonthlyTrendPoint {
@@ -374,6 +374,41 @@ export interface InsuranceSummary {
   expiringSoonNames: string[];
 }
 
+export interface ChitFundSummaryItem {
+  id: string;
+  name: string;
+  chitAmount: number;
+  startDate: string;
+  endDate: string;
+  tenureMonths: number;
+  baseMonthlyShare: number;
+  elapsedMonths: number;
+  remainingMonths: number;
+  enteredMonthsCount: number;
+  totalPaidDues: number;
+  avgMonthlyDue: number;
+  dividendSavedSoFar: number;
+  alreadyReceived: boolean;
+  receivedAmount: number;
+  includeInAvailableCash: boolean;
+  availableCashContribution: number;
+  profitAmount: number;
+  profitPct: number;
+  status: 'Upcoming' | 'Active' | 'Completed';
+}
+
+export interface ChitFundsSummary {
+  activeCount: number;
+  completedCount: number;
+  totalChitFaceValue: number;
+  totalPaidDues: number;
+  totalReceivedAmount: number;
+  chitAvailableCash: number;
+  totalProfitAmount: number;
+  overallProfitPct: number;
+  items: ChitFundSummaryItem[];
+}
+
 export interface FinancialReport {
   activeMonth: string;
   profile: {
@@ -427,6 +462,7 @@ export interface FinancialReport {
     endowmentAccruedValue: number;
     endowmentProjectedPayout: number;
     endowmentPolicies: EndowmentPolicySummary[];
+    chitSummary: ChitFundsSummary;
     goldTotalGrams: number;
     goldTotalPoun: number;
     silverTotalGrams: number;
@@ -524,6 +560,9 @@ export function computeGoalsSummary(
   wealthGoldGrams?: number,
   wealthGoldValue?: number
 ): GoalsSummary;
+export function computeChitEndDate(startDate?: string, tenureMonths?: number): string;
+export function computeChitFundItemSummary(chit: any, refDate?: Date): ChitFundSummaryItem;
+export function computeChitsSummary(chitFunds?: any[], refDate?: Date): ChitFundsSummary;
 export function parseGmailCreditCardBill(
   email: {
     id: string;

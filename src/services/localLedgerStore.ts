@@ -55,6 +55,7 @@ export function readLocalLedger(): Ledger {
         return {
           ...parsed,
           savedCreditCards: parsed.savedCreditCards || [],
+          chitFunds: parsed.chitFunds || [],
           goals: parsed.goals || [],
           otherExpenses: parsed.otherExpenses || [],
           friendTransactions: parsed.friendTransactions || [],

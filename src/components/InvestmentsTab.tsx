@@ -1,6 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { Flag, Pencil, PiggyBank, Plus, RefreshCw, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
-import { computeSubTaskProgress, formatINR, GRAMS_PER_POUN } from '../../shared/financeEngine';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Flag,
+  Pencil,
+  PiggyBank,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
+import {
+  computeChitEndDate,
+  computeChitFundItemSummary,
+  computeSubTaskProgress,
+  formatINR,
+  formatMonthLabel,
+  GRAMS_PER_POUN,
+} from '../../shared/financeEngine';
 import {
   fetchLiveMetalRates,
   getCachedMetalRates,
@@ -9,6 +28,8 @@ import {
 } from '../services/metalPriceSync';
 import type {
   AnimeThemeId,
+  ChitFundItem,
+  ChitMonthlyDueItem,
   CollectionName,
   FinancialGoalItem,
   FinancialReport,
@@ -20,6 +41,41 @@ import type {
 } from '../types/finance';
 import { ANIME_THEMES, GoalJourneyTrack } from './AnimeSystem';
 import { DonutBreakdown } from './Charts';
+
+function addMonthsYm(startDateIso: string, zeroBasedOffset: number): string {
+  const parts = String(startDateIso || '').slice(0, 7).split('-');
+  const y = Number(parts[0]) || new Date().getFullYear();
+  const m = Number(parts[1]) || new Date().getMonth() + 1;
+  const total = y * 12 + (m - 1) + Math.max(0, zeroBasedOffset);
+  const resY = Math.floor(total / 12);
+  const resM = (total % 12) + 1;
+  return `${resY}-${String(resM).padStart(2, '0')}`;
+}
+
+function buildChitMonthSlots(
+  startDate: string,
+  tenureMonths: number,
+  existingDues: ChitMonthlyDueItem[] = []
+): ChitMonthlyDueItem[] {
+  const tenure = Math.max(1, Math.min(120, Math.round(Number(tenureMonths) || 20)));
+  const byIdx = new Map<number, ChitMonthlyDueItem>();
+  for (const row of existingDues) {
+    const idx = Number(row?.monthIndex);
+    if (idx >= 1) byIdx.set(idx, row);
+  }
+  const slots: ChitMonthlyDueItem[] = [];
+  for (let i = 1; i <= tenure; i += 1) {
+    const prev = byIdx.get(i);
+    slots.push({
+      monthIndex: i,
+      month: addMonthsYm(startDate, i - 1),
+      dueAmount: prev ? Number(prev.dueAmount) || 0 : 0,
+      isPaid: prev ? Boolean(prev.isPaid) : false,
+      note: prev?.note,
+    });
+  }
+  return slots;
+}
 
 interface Props {
   ledger: Ledger;
@@ -65,6 +121,7 @@ export const InvestmentsTab: React.FC<Props> = ({
     | { kind: 'savings'; editItem?: SavingsAccountItem }
     | { kind: 'investment'; editItem?: InvestmentItem }
     | { kind: 'goal'; editItem?: FinancialGoalItem }
+    | { kind: 'chit'; editItem?: ChitFundItem }
   >(null);
 
   const [salaryDraft, setSalaryDraft] = useState(
@@ -135,9 +192,78 @@ export const InvestmentsTab: React.FC<Props> = ({
     subTasks: [] as GoalSubTask[],
   });
 
+  const [chitForm, setChitForm] = useState({
+    name: '',
+    chitAmount: '',
+    startDate: new Date().toISOString().slice(0, 10),
+    tenureMonths: '20',
+    alreadyReceived: false,
+    receivedAmount: '',
+    receivedDate: '',
+    includeInAvailableCash: false,
+    monthlyDues: buildChitMonthSlots(new Date().toISOString().slice(0, 10), 20, []),
+    selectedMonthIdx: 1,
+    notes: '',
+  });
+
   const activeSavings = ledger.savingsAccounts.filter((x) => !x.deletedAt);
   const activeInvestments = ledger.investments.filter((x) => !x.deletedAt);
   const activeGoals = (ledger.goals || []).filter((x) => !x.deletedAt);
+  const activeChits = (ledger.chitFunds || []).filter((x) => !x.deletedAt);
+  const chitSummary = savingsAndInvestments.chitSummary;
+
+  const openChitModal = (editItem?: ChitFundItem, initialMonthIdx?: number) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const start = editItem?.startDate || todayIso;
+    const tenure = Math.max(1, Number(editItem?.tenureMonths) || 20);
+    const slots = buildChitMonthSlots(start, tenure, editItem?.monthlyDues || []);
+    const isFutureStart = start.slice(0, 10) > todayIso;
+
+    let defaultMonthIdx = 1;
+    if (initialMonthIdx && initialMonthIdx >= 1 && initialMonthIdx <= tenure) {
+      defaultMonthIdx = initialMonthIdx;
+    } else if (editItem) {
+      const nextUnfilled = slots.find((s) => !(Number(s.dueAmount) > 0));
+      defaultMonthIdx = nextUnfilled ? nextUnfilled.monthIndex : tenure;
+    }
+
+    setChitForm({
+      name: editItem?.name || '',
+      chitAmount: editItem ? String(editItem.chitAmount) : '',
+      startDate: start,
+      tenureMonths: String(tenure),
+      alreadyReceived: Boolean(editItem?.alreadyReceived),
+      receivedAmount:
+        editItem?.alreadyReceived && editItem?.receivedAmount !== undefined
+          ? String(editItem.receivedAmount)
+          : '',
+      receivedDate: editItem?.alreadyReceived ? editItem?.receivedDate || '' : '',
+      includeInAvailableCash: editItem
+        ? Boolean(editItem.includeInAvailableCash) && !Boolean(editItem.alreadyReceived)
+        : isFutureStart,
+      monthlyDues: slots,
+      selectedMonthIdx: defaultMonthIdx,
+      notes: editItem?.notes || '',
+    });
+    setModal({ kind: 'chit', editItem });
+  };
+
+  const syncChitSlots = (nextStart: string, nextTenureRaw: string, prevDues: ChitMonthlyDueItem[]) => {
+    const parsedTenure = Math.max(1, Math.min(120, Math.round(Number(nextTenureRaw) || 20)));
+    return buildChitMonthSlots(nextStart, parsedTenure, prevDues);
+  };
+
+  const updateActiveMonthDue = (
+    monthIdx: number,
+    patch: Partial<{ dueAmount: number; isPaid: boolean; note: string }>
+  ) => {
+    setChitForm((prev) => ({
+      ...prev,
+      monthlyDues: prev.monthlyDues.map((row) =>
+        row.monthIndex === monthIdx ? { ...row, ...patch } : row
+      ),
+    }));
+  };
 
   const openSavingsModal = (editItem?: SavingsAccountItem) => {
     setSavForm({
@@ -337,6 +463,45 @@ export const InvestmentsTab: React.FC<Props> = ({
       await onUpdate('goals', modal.editItem.id, payload);
     } else {
       await onAdd('goals', payload);
+    }
+    setModal(null);
+  };
+
+  const handleSaveChit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const tenure = Math.max(1, Math.min(120, Math.round(Number(chitForm.tenureMonths) || 20)));
+    const endDate = computeChitEndDate(chitForm.startDate, tenure);
+    const receivedAmt = chitForm.alreadyReceived
+      ? Math.max(0, Number(chitForm.receivedAmount) || 0)
+      : undefined;
+    const cleanedDues = chitForm.monthlyDues
+      .filter((d) => Number(d.dueAmount) > 0 || d.isPaid || (d.note && d.note.trim()))
+      .map((d) => ({
+        monthIndex: d.monthIndex,
+        month: d.month,
+        dueAmount: Math.max(0, Number(d.dueAmount) || 0),
+        isPaid: Boolean(d.isPaid),
+        note: d.note?.trim() || undefined,
+      }));
+
+    const payload: Omit<ChitFundItem, 'id'> = {
+      name: chitForm.name.trim() || 'Auction Chit',
+      chitAmount: Math.max(0, Number(chitForm.chitAmount) || 0),
+      startDate: chitForm.startDate,
+      tenureMonths: tenure,
+      endDate,
+      alreadyReceived: Boolean(chitForm.alreadyReceived),
+      receivedAmount: receivedAmt,
+      receivedDate: chitForm.alreadyReceived && chitForm.receivedDate ? chitForm.receivedDate : undefined,
+      includeInAvailableCash: Boolean(chitForm.includeInAvailableCash) && !chitForm.alreadyReceived,
+      monthlyDues: cleanedDues,
+      notes: chitForm.notes.trim() || undefined,
+    };
+
+    if (modal?.kind === 'chit' && modal.editItem) {
+      await onUpdate('chitFunds', modal.editItem.id, payload);
+    } else {
+      await onAdd('chitFunds', payload);
     }
     setModal(null);
   };
@@ -888,6 +1053,259 @@ export const InvestmentsTab: React.FC<Props> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      {/* Auction / ROSCA Chit Funds Tracker */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <Coins size={18} className="icon-amber" />
+            <div>
+              <h3>Chit Funds (Auction / ROSCA Tracker)</h3>
+              <p className="muted-sm">
+                Total Dues Logged:{' '}
+                <strong>{formatINR(chitSummary?.totalPaidDues || 0)}</strong> · Received:{' '}
+                <strong className="text-emerald">
+                  {formatINR(chitSummary?.totalReceivedAmount || 0)}
+                </strong>
+                {chitSummary && chitSummary.totalPaidDues > 0 && chitSummary.totalReceivedAmount > 0 ? (
+                  <>
+                    {' '}
+                    · Overall Profit:{' '}
+                    <strong
+                      className={
+                        chitSummary.totalProfitAmount >= 0 ? 'text-emerald' : 'text-rose'
+                      }
+                    >
+                      {chitSummary.totalProfitAmount >= 0 ? '+' : ''}
+                      {formatINR(chitSummary.totalProfitAmount)} (
+                      {chitSummary.overallProfitPct >= 0 ? '+' : ''}
+                      {chitSummary.overallProfitPct.toFixed(2)}%)
+                    </strong>
+                  </>
+                ) : null}
+                {chitSummary && chitSummary.chitAvailableCash > 0
+                  ? ` · Included in Available Cash: ${formatINR(chitSummary.chitAvailableCash)}`
+                  : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-primary-sm"
+            onClick={() => openChitModal()}
+          >
+            <Plus size={15} /> Add Chit Fund
+          </button>
+        </div>
+
+        {activeChits.length === 0 ? (
+          <p className="empty-state">
+            No chit funds tracked yet. Track fixed pool value (e.g. ₹2L), calendar start &amp;
+            auto end month, monthwise auction dues (e.g. ₹9,350, ₹8,100), prize received, and true
+            profit % summed through the end of the chit.
+          </p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {activeChits.map((chit) => {
+              const s = computeChitFundItemSummary(chit);
+              const enteredRows = (chit.monthlyDues || [])
+                .filter((d) => Number(d.dueAmount) > 0)
+                .sort((a, b) => Number(a.monthIndex) - Number(b.monthIndex));
+              const nextMonthIdx = Math.min(
+                s.tenureMonths,
+                (enteredRows.length > 0 ? enteredRows[enteredRows.length - 1].monthIndex : 0) + 1
+              );
+
+              return (
+                <div
+                  key={chit.id}
+                  style={{
+                    border: '1px solid var(--border, #e2e8f0)',
+                    borderRadius: 12,
+                    padding: '12px 14px',
+                    background: 'var(--bg-subtle, rgba(248, 250, 252, 0.7))',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 15 }}>{s.name}</strong>
+                        <span
+                          className={`badge ${
+                            s.status === 'Completed'
+                              ? 'badge-emerald'
+                              : s.status === 'Upcoming'
+                              ? 'badge-amber'
+                              : 'badge-indigo'
+                          }`}
+                        >
+                          {s.status}
+                        </span>
+                        <span
+                          className={`badge ${
+                            s.alreadyReceived ? 'badge-emerald' : 'badge-neutral'
+                          }`}
+                        >
+                          {s.alreadyReceived ? 'Prize Received' : 'Not Yet Taken'}
+                        </span>
+                        <span
+                          className={`badge ${
+                            s.availableCashContribution > 0 ? 'badge-emerald' : 'badge-neutral'
+                          }`}
+                        >
+                          {s.availableCashContribution > 0
+                            ? `In Available Cash: ${formatINR(s.availableCashContribution)}`
+                            : 'Excluded from Available Cash'}
+                        </span>
+                      </div>
+                      <p className="muted-sm" style={{ marginTop: 4 }}>
+                        {formatMonthLabel(s.startDate.slice(0, 7))} ({s.startDate}) →{' '}
+                        {formatMonthLabel(s.endDate.slice(0, 7))} ({s.endDate}) ·{' '}
+                        {s.tenureMonths} months · Logged {s.enteredMonthsCount}/{s.tenureMonths}{' '}
+                        months
+                        {s.status !== 'Upcoming'
+                          ? ` (Elapsed ${s.elapsedMonths}/${s.tenureMonths})`
+                          : ''}
+                      </p>
+                    </div>
+                    <div className="row-actions">
+                      {s.enteredMonthsCount < s.tenureMonths && (
+                        <button
+                          type="button"
+                          className="btn-secondary-sm"
+                          onClick={() => openChitModal(chit, nextMonthIdx)}
+                          title="Log next month due amount"
+                        >
+                          <Plus size={13} /> Log M{nextMonthIdx} Due
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="Edit chit fund"
+                        onClick={() => openChitModal(chit)}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        aria-label="Delete chit fund"
+                        onClick={() => onDelete('chitFunds', chit.id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <div className="muted-sm">Fixed Chit Pool</div>
+                      <strong className="tabular">{formatINR(s.chitAmount)}</strong>
+                      <div className="muted-sm">
+                        Base share {formatINR(s.baseMonthlyShare)}/mo
+                      </div>
+                    </div>
+                    <div>
+                      <div className="muted-sm">Total Dues Sum (Till End)</div>
+                      <strong className="tabular">{formatINR(s.totalPaidDues)}</strong>
+                      <div className="muted-sm">
+                        Avg {formatINR(s.avgMonthlyDue)}/mo · Auction saved{' '}
+                        {formatINR(s.dividendSavedSoFar)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="muted-sm">Received Amount</div>
+                      <strong className="tabular text-emerald">
+                        {s.alreadyReceived ? formatINR(s.receivedAmount) : 'Pending / Blank'}
+                      </strong>
+                      {chit.alreadyReceived && chit.receivedDate && (
+                        <div className="muted-sm">On {chit.receivedDate}</div>
+                      )}
+                    </div>
+                    <div>
+                      <div className="muted-sm">Chit Profit % (vs Total Dues)</div>
+                      {s.alreadyReceived && s.totalPaidDues > 0 ? (
+                        <>
+                          <strong
+                            className={`tabular ${
+                              s.profitAmount >= 0 ? 'text-emerald' : 'text-rose'
+                            }`}
+                          >
+                            {s.profitPct >= 0 ? '+' : ''}
+                            {s.profitPct.toFixed(2)}%
+                          </strong>
+                          <div
+                            className={`muted-sm ${
+                              s.profitAmount >= 0 ? 'text-emerald' : 'text-rose'
+                            }`}
+                          >
+                            Net {s.profitAmount >= 0 ? '+' : ''}
+                            {formatINR(s.profitAmount)}
+                          </div>
+                        </>
+                      ) : (
+                        <span className="muted-sm">
+                          {s.alreadyReceived ? 'Enter monthly dues to compute' : 'Unlocks once received'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {enteredRows.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                        paddingTop: 4,
+                      }}
+                    >
+                      {enteredRows.map((row) => (
+                        <button
+                          key={row.monthIndex}
+                          type="button"
+                          onClick={() => openChitModal(chit, row.monthIndex)}
+                          style={{
+                            border: '1px solid var(--border, #cbd5e1)',
+                            borderRadius: 999,
+                            padding: '3px 9px',
+                            fontSize: 11.5,
+                            background: row.isPaid ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+                            color: 'inherit',
+                            cursor: 'pointer',
+                          }}
+                          title={`Edit Month ${row.monthIndex} (${formatMonthLabel(row.month)})`}
+                        >
+                          M{row.monthIndex} ({formatMonthLabel(row.month)}):{' '}
+                          <strong className="tabular">{formatINR(row.dueAmount)}</strong>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -1625,6 +2043,414 @@ export const InvestmentsTab: React.FC<Props> = ({
                 </div>
               </form>
             )}
+
+            {modal.kind === 'chit' && (() => {
+              const tenureNum = Math.max(1, Math.min(120, Math.round(Number(chitForm.tenureMonths) || 20)));
+              const autoEndDate = computeChitEndDate(chitForm.startDate, tenureNum);
+              const chitAmtNum = Math.max(0, Number(chitForm.chitAmount) || 0);
+              const baseShare = Math.round(chitAmtNum / tenureNum);
+              const activeSlot =
+                chitForm.monthlyDues.find((d) => d.monthIndex === chitForm.selectedMonthIdx) ||
+                chitForm.monthlyDues[0];
+              const enteredSum = chitForm.monthlyDues.reduce(
+                (sum, d) => sum + (Number(d.dueAmount) > 0 ? Number(d.dueAmount) : 0),
+                0
+              );
+              const enteredCount = chitForm.monthlyDues.filter(
+                (d) => Number(d.dueAmount) > 0
+              ).length;
+              const receivedNum = chitForm.alreadyReceived
+                ? Math.max(0, Number(chitForm.receivedAmount) || 0)
+                : 0;
+              const liveProfit = receivedNum - enteredSum;
+              const liveProfitPct =
+                chitForm.alreadyReceived && enteredSum > 0
+                  ? ((receivedNum - enteredSum) / enteredSum) * 100
+                  : 0;
+              const todayIso = new Date().toISOString().slice(0, 10);
+              const isFutureChit = chitForm.startDate > todayIso;
+
+              return (
+                <form onSubmit={handleSaveChit} className="modal-form">
+                  <h3>{modal.editItem ? 'Edit Chit Fund' : 'Add Chit Fund (Auction / ROSCA)'}</h3>
+                  <label>
+                    Custom Chit Name *
+                    <input
+                      required
+                      value={chitForm.name}
+                      onChange={(e) => setChitForm({ ...chitForm, name: e.target.value })}
+                      placeholder="e.g., Gokulam 2L Chit · Friends Batch"
+                    />
+                  </label>
+                  <div className="form-row-2">
+                    <label>
+                      Fixed Chit Amount (₹) *
+                      <input
+                        required
+                        type="number"
+                        step="0.01"
+                        inputMode="decimal"
+                        min="0"
+                        value={chitForm.chitAmount}
+                        onChange={(e) => setChitForm({ ...chitForm, chitAmount: e.target.value })}
+                        placeholder="e.g., 200000"
+                      />
+                    </label>
+                    <label>
+                      Tenure (Total Months) *
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        max="120"
+                        value={chitForm.tenureMonths}
+                        onChange={(e) => {
+                          const nextTenure = e.target.value;
+                          const nextSlots = syncChitSlots(
+                            chitForm.startDate,
+                            nextTenure,
+                            chitForm.monthlyDues
+                          );
+                          const maxSlot = nextSlots.length;
+                          setChitForm({
+                            ...chitForm,
+                            tenureMonths: nextTenure,
+                            monthlyDues: nextSlots,
+                            selectedMonthIdx: Math.min(chitForm.selectedMonthIdx, maxSlot),
+                          });
+                        }}
+                        placeholder="e.g., 20"
+                      />
+                    </label>
+                  </div>
+                  <div className="form-row-2">
+                    <label>
+                      Start Date (Calendar) *
+                      <input
+                        required
+                        type="date"
+                        value={chitForm.startDate}
+                        onChange={(e) => {
+                          const nextStart = e.target.value;
+                          const nextSlots = syncChitSlots(
+                            nextStart,
+                            chitForm.tenureMonths,
+                            chitForm.monthlyDues
+                          );
+                          setChitForm({
+                            ...chitForm,
+                            startDate: nextStart,
+                            monthlyDues: nextSlots,
+                          });
+                        }}
+                      />
+                    </label>
+                    <label>
+                      End Date (Auto-Calculated)
+                      <input
+                        readOnly
+                        value={
+                          autoEndDate
+                            ? `${formatMonthLabel(autoEndDate.slice(0, 7))} (${autoEndDate})`
+                            : ''
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="hint-banner" style={{ marginTop: 4 }}>
+                    Base monthly share: <strong>{formatINR(baseShare)}/mo</strong> ({tenureNum}{' '}
+                    months).
+                    {chitAmtNum > 0
+                      ? ` Standard 5% organizer commission is ${formatINR(
+                          Math.round(chitAmtNum * 0.05)
+                        )}.`
+                      : ''}
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border, #e2e8f0)',
+                    }}
+                  >
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={chitForm.alreadyReceived}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setChitForm({
+                            ...chitForm,
+                            alreadyReceived: checked,
+                            receivedAmount: checked ? chitForm.receivedAmount : '',
+                            receivedDate: checked ? chitForm.receivedDate : '',
+                            includeInAvailableCash: checked
+                              ? false
+                              : chitForm.includeInAvailableCash,
+                          });
+                        }}
+                      />
+                      <span>
+                        <strong>Already received money</strong> (Auction lifted — unlocks Received
+                        Amount)
+                      </span>
+                    </label>
+
+                    {chitForm.alreadyReceived && (
+                      <div className="form-row-2">
+                        <label>
+                          Received Amount (After Reduction &amp; Commission, ₹) *
+                          <input
+                            required
+                            type="number"
+                            step="0.01"
+                            inputMode="decimal"
+                            min="0"
+                            value={chitForm.receivedAmount}
+                            onChange={(e) =>
+                              setChitForm({ ...chitForm, receivedAmount: e.target.value })
+                            }
+                            placeholder="e.g., 167000"
+                          />
+                        </label>
+                        <label>
+                          Received Date (Optional)
+                          <input
+                            type="date"
+                            value={chitForm.receivedDate}
+                            onChange={(e) =>
+                              setChitForm({ ...chitForm, receivedDate: e.target.value })
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        margin: 0,
+                        opacity: chitForm.alreadyReceived ? 0.6 : 1,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={chitForm.alreadyReceived}
+                        checked={chitForm.includeInAvailableCash && !chitForm.alreadyReceived}
+                        onChange={(e) =>
+                          setChitForm({
+                            ...chitForm,
+                            includeInAvailableCash: e.target.checked,
+                          })
+                        }
+                      />
+                      <span className="muted-sm">
+                        Count accumulated chit savings as Available Cash{' '}
+                        {chitForm.alreadyReceived
+                          ? '(Disabled — prize already taken / past cashflow)'
+                          : '(Only check for future / un-taken savings chits)'}
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Monthwise Auction Due Navigator */}
+                  <div
+                    style={{
+                      border: '1px solid var(--border, #e2e8f0)',
+                      borderRadius: 12,
+                      padding: 12,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>
+                          Monthwise Auction Due Entry
+                        </strong>
+                        <div className="muted-sm">
+                          {isFutureChit
+                            ? 'Future chit: enter Month 1 due now, then log consecutive months as auctions happen.'
+                            : 'Navigate month by month (M1..M' +
+                              tenureNum +
+                              ') to enter exact auction due amounts paid.'}
+                        </div>
+                      </div>
+                      <span className="badge badge-indigo">
+                        {enteredCount}/{tenureNum} months · Sum {formatINR(enteredSum)}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="btn-secondary-sm"
+                        disabled={chitForm.selectedMonthIdx <= 1}
+                        onClick={() =>
+                          setChitForm((prev) => ({
+                            ...prev,
+                            selectedMonthIdx: Math.max(1, prev.selectedMonthIdx - 1),
+                          }))
+                        }
+                      >
+                        <ChevronLeft size={14} /> Prev
+                      </button>
+
+                      <select
+                        value={chitForm.selectedMonthIdx}
+                        onChange={(e) =>
+                          setChitForm({
+                            ...chitForm,
+                            selectedMonthIdx: Number(e.target.value) || 1,
+                          })
+                        }
+                        style={{ flex: 1, maxWidth: 260 }}
+                      >
+                        {chitForm.monthlyDues.map((slot) => (
+                          <option key={slot.monthIndex} value={slot.monthIndex}>
+                            Month {slot.monthIndex} — {formatMonthLabel(slot.month)}
+                            {slot.dueAmount > 0 ? ` (${formatINR(slot.dueAmount)})` : ''}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        className="btn-secondary-sm"
+                        disabled={chitForm.selectedMonthIdx >= tenureNum}
+                        onClick={() =>
+                          setChitForm((prev) => ({
+                            ...prev,
+                            selectedMonthIdx: Math.min(tenureNum, prev.selectedMonthIdx + 1),
+                          }))
+                        }
+                      >
+                        Next <ChevronRight size={14} />
+                      </button>
+                    </div>
+
+                    {activeSlot && (
+                      <div className="form-row-2" style={{ alignItems: 'end' }}>
+                        <label style={{ margin: 0 }}>
+                          Month {activeSlot.monthIndex} Due ({formatMonthLabel(activeSlot.month)}, ₹)
+                          <input
+                            type="number"
+                            step="0.01"
+                            inputMode="decimal"
+                            min="0"
+                            value={activeSlot.dueAmount > 0 ? String(activeSlot.dueAmount) : ''}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value) || 0);
+                              updateActiveMonthDue(activeSlot.monthIndex, {
+                                dueAmount: val,
+                                isPaid: val > 0 ? true : activeSlot.isPaid,
+                              });
+                            }}
+                            placeholder={
+                              baseShare > 0
+                                ? `e.g., ${Math.round(baseShare * 0.935)}`
+                                : 'e.g., 9350'
+                            }
+                          />
+                        </label>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              margin: 0,
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(activeSlot.isPaid)}
+                              onChange={(e) =>
+                                updateActiveMonthDue(activeSlot.monthIndex, {
+                                  isPaid: e.target.checked,
+                                })
+                              }
+                            />
+                            <span>Paid</span>
+                          </label>
+                          {activeSlot.monthIndex < tenureNum && (
+                            <button
+                              type="button"
+                              className="btn-primary-sm"
+                              onClick={() =>
+                                setChitForm((prev) => ({
+                                  ...prev,
+                                  selectedMonthIdx: Math.min(
+                                    tenureNum,
+                                    prev.selectedMonthIdx + 1
+                                  ),
+                                }))
+                              }
+                            >
+                              Next Month ▶
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {chitForm.alreadyReceived && enteredSum > 0 && (
+                      <div className="hint-banner">
+                        Profit Summary across all {enteredCount} entered months (Total Dues{' '}
+                        <strong>{formatINR(enteredSum)}</strong> vs Received{' '}
+                        <strong>{formatINR(receivedNum)}</strong>):{' '}
+                        <strong className={liveProfit >= 0 ? 'text-emerald' : 'text-rose'}>
+                          {liveProfit >= 0 ? '+' : ''}
+                          {formatINR(liveProfit)} ({liveProfitPct >= 0 ? '+' : ''}
+                          {liveProfitPct.toFixed(2)}%)
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+
+                  <label>
+                    Notes (Organizer / Auction Terms)
+                    <input
+                      value={chitForm.notes}
+                      onChange={(e) => setChitForm({ ...chitForm, notes: e.target.value })}
+                      placeholder="Optional: organizer contact, 5% commission terms, auction date..."
+                    />
+                  </label>
+
+                  <div className="modal-actions">
+                    <button type="button" className="btn-ghost" onClick={() => setModal(null)}>
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn-primary">
+                      {modal.editItem ? 'Update Chit Fund' : 'Save Chit Fund'}
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
           </div>
         </div>
       )}

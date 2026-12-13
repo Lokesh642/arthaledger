@@ -278,6 +278,29 @@ export interface FinancialGoalItem extends SyncMetaFields {
   subTasks: GoalSubTask[];
 }
 
+export interface ChitMonthlyDueItem {
+  monthIndex: number;
+  month: string; // YYYY-MM
+  dueAmount: number;
+  isPaid?: boolean;
+  note?: string;
+}
+
+export interface ChitFundItem extends SyncMetaFields {
+  id: string;
+  name: string;
+  chitAmount: number;
+  startDate: string; // YYYY-MM-DD
+  tenureMonths: number;
+  endDate?: string; // YYYY-MM-DD (auto-calculated)
+  alreadyReceived: boolean;
+  receivedAmount?: number;
+  receivedDate?: string;
+  includeInAvailableCash?: boolean;
+  monthlyDues: ChitMonthlyDueItem[];
+  notes?: string;
+}
+
 export interface Ledger {
   meta?: {
     isSampleData?: boolean;
@@ -298,6 +321,7 @@ export interface Ledger {
   premiums: PremiumItem[];
   savingsAccounts: SavingsAccountItem[];
   investments: InvestmentItem[];
+  chitFunds?: ChitFundItem[];
   goals?: FinancialGoalItem[];
   quickCommerceOrders: QuickCommerceOrderItem[];
   otherExpenses?: OtherExpenseItem[];
@@ -313,6 +337,7 @@ export type CollectionName =
   | 'premiums'
   | 'savingsAccounts'
   | 'investments'
+  | 'chitFunds'
   | 'goals'
   | 'quickCommerceOrders'
   | 'otherExpenses'

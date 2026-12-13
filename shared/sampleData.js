@@ -379,6 +379,7 @@ export function createEmptyLedger() {
     premiums: [],
     savingsAccounts: [],
     investments: [],
+    chitFunds: [],
     goals: [],
     quickCommerceOrders: [],
     otherExpenses: [],

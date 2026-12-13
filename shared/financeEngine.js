@@ -1126,6 +1126,27 @@ export function computeUpcomingDueDates(ledger, refDate = new Date(), windowDays
     });
   }
 
+  const currentYm = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  for (const chit of ledger?.chitFunds || []) {
+    if (chit.deletedAt) continue;
+    const norm = computeChitFundItemSummary(chit, today);
+    if (norm.status !== 'Active') continue;
+    const dueEntry = (chit.monthlyDues || []).find((d) => d.month === currentYm);
+    if (dueEntry?.isPaid) continue;
+    const amt = dueEntry && Number(dueEntry.dueAmount) > 0 ? Number(dueEntry.dueAmount) : norm.baseMonthlyShare;
+    if (amt <= 0) continue;
+    const dueDayNum = Number(String(norm.startDate || '').slice(8, 10)) || 5;
+    const d = nextOccurrenceFromDay(dueDayNum);
+    pushIfInWindow({
+      id: `due-chit-${norm.id}`,
+      kind: 'Chit',
+      title: `${norm.name} Due`,
+      amount: amt,
+      dueDate: d.toISOString().slice(0, 10),
+      targetTab: 'investments',
+    });
+  }
+
   items.sort((a, b) => a.daysLeft - b.daysLeft);
   return items;
 }
@@ -1532,6 +1553,156 @@ export function computeGoalsSummary(goals = [], wealthGoldGrams = 0, wealthGoldV
 }
 
 /**
+ * Calculate auto-derived Chit end date (Start Date + (tenureMonths - 1) months), clamping day cleanly.
+ */
+export function computeChitEndDate(startDate, tenureMonths = 20) {
+  const tenure = Math.max(1, Number(tenureMonths) || 20);
+  if (!startDate || !/^\d{4}-\d{2}/.test(String(startDate))) return '';
+  const parts = String(startDate).slice(0, 10).split('-');
+  const y = Number(parts[0]);
+  const m = Number(parts[1]); // 1-12
+  const d = Number(parts[2]) || 1;
+  if (!y || !m) return '';
+  const totalMonthsFromZero = y * 12 + (m - 1) + (tenure - 1);
+  const endY = Math.floor(totalMonthsFromZero / 12);
+  const endM = (totalMonthsFromZero % 12) + 1;
+  const maxDays = new Date(Date.UTC(endY, endM, 0)).getUTCDate();
+  const clampedD = Math.min(d, maxDays);
+  return `${endY}-${String(endM).padStart(2, '0')}-${String(clampedD).padStart(2, '0')}`;
+}
+
+/**
+ * Summarize an Auction / Company Chit Fund: sums ALL entered monthly dues through the end
+ * regardless of prize receipt status, computes Profit % against receivedAmount, and strictly
+ * excludes past / already-taken chits from Liquid / Available Cash.
+ */
+export function computeChitFundItemSummary(chit, refDate = new Date()) {
+  const chitAmount = Math.max(0, Number(chit?.chitAmount) || 0);
+  const tenureMonths = Math.max(1, Number(chit?.tenureMonths) || 20);
+  const baseMonthlyShare = Math.round(chitAmount / tenureMonths);
+  const refIso = `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(2, '0')}-${String(
+    refDate.getDate()
+  ).padStart(2, '0')}`;
+  const startDate =
+    chit?.startDate && /^\d{4}-\d{2}-\d{2}/.test(String(chit.startDate))
+      ? String(chit.startDate).slice(0, 10)
+      : refIso;
+  const endDate =
+    chit?.endDate && /^\d{4}-\d{2}-\d{2}/.test(String(chit.endDate))
+      ? String(chit.endDate).slice(0, 10)
+      : computeChitEndDate(startDate, tenureMonths);
+
+  const duesList = Array.isArray(chit?.monthlyDues) ? chit.monthlyDues : [];
+  let totalPaidDues = 0;
+  let enteredMonthsCount = 0;
+  for (const row of duesList) {
+    const val = Math.max(0, Number(row?.dueAmount) || 0);
+    if (val > 0) {
+      totalPaidDues += val;
+      enteredMonthsCount += 1;
+    }
+  }
+  totalPaidDues = Number(totalPaidDues.toFixed(2));
+
+  const [sY, sM] = startDate.split('-').map(Number);
+  const monthDiff = (refDate.getFullYear() - sY) * 12 + (refDate.getMonth() + 1 - sM);
+  const elapsedMonths = monthDiff < 0 ? 0 : Math.min(tenureMonths, monthDiff + 1);
+  const remainingMonths = Math.max(0, tenureMonths - elapsedMonths);
+
+  let status = 'Active';
+  if (startDate > refIso) {
+    status = 'Upcoming';
+  } else if (remainingMonths === 0 && (refIso > endDate || enteredMonthsCount >= tenureMonths)) {
+    status = 'Completed';
+  }
+
+  const alreadyReceived = Boolean(chit?.alreadyReceived);
+  const receivedAmount = alreadyReceived ? Math.max(0, Number(chit?.receivedAmount) || 0) : 0;
+  const profitAmount =
+    alreadyReceived && totalPaidDues > 0 ? Math.round(receivedAmount - totalPaidDues) : 0;
+  const profitPct =
+    alreadyReceived && totalPaidDues > 0
+      ? Number((((receivedAmount - totalPaidDues) / totalPaidDues) * 100).toFixed(2))
+      : 0;
+  const avgMonthlyDue =
+    enteredMonthsCount > 0 ? Math.round(totalPaidDues / enteredMonthsCount) : baseMonthlyShare;
+  const dividendSavedSoFar = Math.round(baseMonthlyShare * enteredMonthsCount - totalPaidDues);
+
+  // Only include accumulated dues as available cash if opted-in AND not past/already-received
+  const includeInAvailableCash =
+    Boolean(chit?.includeInAvailableCash) && !alreadyReceived && status !== 'Completed';
+  const availableCashContribution = includeInAvailableCash ? totalPaidDues : 0;
+
+  return {
+    id: chit?.id || '',
+    name: chit?.name || 'Chit Fund',
+    chitAmount,
+    startDate,
+    endDate,
+    tenureMonths,
+    baseMonthlyShare,
+    elapsedMonths,
+    remainingMonths,
+    enteredMonthsCount,
+    totalPaidDues,
+    avgMonthlyDue,
+    dividendSavedSoFar,
+    alreadyReceived,
+    receivedAmount,
+    includeInAvailableCash,
+    availableCashContribution,
+    profitAmount,
+    profitPct,
+    status,
+  };
+}
+
+export function computeChitsSummary(chitFunds = [], refDate = new Date()) {
+  const activeRaw = (chitFunds || []).filter((c) => !c?.deletedAt);
+  const items = activeRaw.map((c) => computeChitFundItemSummary(c, refDate));
+  let activeCount = 0;
+  let completedCount = 0;
+  let totalChitFaceValue = 0;
+  let totalPaidDues = 0;
+  let totalReceivedAmount = 0;
+  let chitAvailableCash = 0;
+  let totalProfitAmount = 0;
+  let profitDuesDenominator = 0;
+
+  for (const it of items) {
+    if (it.status === 'Completed') completedCount += 1;
+    else {
+      activeCount += 1;
+      totalChitFaceValue += it.chitAmount;
+    }
+    totalPaidDues += it.totalPaidDues;
+    chitAvailableCash += it.availableCashContribution;
+    if (it.alreadyReceived && it.receivedAmount > 0) {
+      totalReceivedAmount += it.receivedAmount;
+      totalProfitAmount += it.profitAmount;
+      profitDuesDenominator += it.totalPaidDues;
+    }
+  }
+
+  const overallProfitPct =
+    profitDuesDenominator > 0
+      ? Number((((totalReceivedAmount - profitDuesDenominator) / profitDuesDenominator) * 100).toFixed(2))
+      : 0;
+
+  return {
+    activeCount,
+    completedCount,
+    totalChitFaceValue: Math.round(totalChitFaceValue),
+    totalPaidDues: Math.round(totalPaidDues),
+    totalReceivedAmount: Math.round(totalReceivedAmount),
+    chitAvailableCash: Math.round(chitAvailableCash),
+    totalProfitAmount: Math.round(totalProfitAmount),
+    overallProfitPct,
+    items,
+  };
+}
+
+/**
  * Full financial report, stability score (0-100), and tailored suggestions/tips.
  * @param {object} ledger
  * @param {object} [options]
@@ -1545,6 +1716,7 @@ export function computeFinancialReport(ledger, options = {}) {
   const premiums = (ledger?.premiums || []).filter((x) => !x.deletedAt);
   const savingsAccounts = (ledger?.savingsAccounts || []).filter((x) => !x.deletedAt);
   const investments = (ledger?.investments || []).filter((x) => !x.deletedAt);
+  const chitFunds = (ledger?.chitFunds || []).filter((x) => !x.deletedAt);
   const goals = (ledger?.goals || []).filter((x) => !x.deletedAt);
   const quickCommerceOrders = (ledger?.quickCommerceOrders || []).filter((x) => !x.deletedAt);
   const otherExpensesList = (ledger?.otherExpenses || []).filter((x) => !x.deletedAt);
@@ -1663,10 +1835,11 @@ export function computeFinancialReport(ledger, options = {}) {
     (s, a) => s + Math.max(0, Number(a.monthlyContribution) || 0),
     0
   );
+  const chitSummary = computeChitsSummary(chitFunds, nowRef);
   const totalLiquidSavings =
-    savingsAccounts.length > 0
+    (savingsAccounts.length > 0
       ? totalLiquidFromAccounts
-      : Math.max(0, Number(profile.liquidSavings) || 0);
+      : Math.max(0, Number(profile.liquidSavings) || 0)) + chitSummary.chitAvailableCash;
   const totalSavingsBalance = totalLiquidSavings + totalLockedSavings;
 
   const endowmentSummary = computeEndowmentWealthSummary(premiums, nowRef);
@@ -2222,6 +2395,7 @@ export function computeFinancialReport(ledger, options = {}) {
       endowmentAccruedValue: endowmentSummary.endowmentAccruedValue,
       endowmentProjectedPayout: endowmentSummary.endowmentProjectedPayout,
       endowmentPolicies: endowmentSummary.policies,
+      chitSummary,
       goldTotalGrams,
       goldTotalPoun,
       silverTotalGrams,
@@ -2923,6 +3097,7 @@ export function mergeLedgers(localLedger, remoteLedger) {
     'premiums',
     'savingsAccounts',
     'investments',
+    'chitFunds',
     'goals',
     'quickCommerceOrders',
     'otherExpenses',
