@@ -390,6 +390,7 @@ export interface ChitFundSummaryItem {
   dividendSavedSoFar: number;
   alreadyReceived: boolean;
   receivedAmount: number;
+  currentMonthlyDue: number;
   includeInAvailableCash: boolean;
   availableCashContribution: number;
   profitAmount: number;
@@ -403,6 +404,7 @@ export interface ChitFundsSummary {
   totalChitFaceValue: number;
   totalPaidDues: number;
   totalReceivedAmount: number;
+  chitsMonthly: number;
   chitAvailableCash: number;
   totalProfitAmount: number;
   overallProfitPct: number;
@@ -434,6 +436,7 @@ export interface FinancialReport {
     ccBillsUnpaid: number;
     rentMonthly: number;
     premiumsMonthly: number;
+    chitsMonthly: number;
     amortizedInsuranceAnnualTotal: number;
     normalizedPolicies: NormalizedPremiumPolicy[];
     insuranceSummary: InsuranceSummary;

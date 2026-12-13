@@ -2539,3 +2539,72 @@ body:has(.modal-backdrop) .quick-fab {
 .field-review {
   color: var(--amber) !important;
 }
+
+/* Chit Fund Dark/Light Theme Cards & Pull-to-Refresh */
+.chit-card {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--text);
+}
+
+.chit-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chit-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.chit-due-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.chit-due-chip.paid {
+  border-color: rgba(16, 185, 129, 0.38);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.chit-box {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pull-refresh-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow: hidden;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--border);
+  transition: height 0.16s ease, opacity 0.16s ease;
+}

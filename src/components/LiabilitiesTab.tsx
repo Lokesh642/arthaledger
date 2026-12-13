@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Coins,
   CreditCard,
   Home,
   Landmark,
@@ -16,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  computeChitFundItemSummary,
   computeLoanPrincipalRemaining,
   computeRemainingMonths,
   findDuplicateCreditCardBillIds,
@@ -25,12 +27,14 @@ import {
 } from '../../shared/financeEngine';
 import { scanGmailCreditCardStatements } from '../services/gmailReceiptSync';
 import type {
+  ChitFundItem,
   CollectionName,
   CreditCardBillItem,
   FinancialReport,
   Ledger,
   ProductEmiItem,
 } from '../types/finance';
+import { ChitFundModal } from './ChitFundModal';
 import { LiabilityModals, type LiabilityModalState } from './liabilities/LiabilityModals';
 import { LoanPrepaymentCard } from './liabilities/LoanPrepaymentCard';
 
@@ -47,7 +51,7 @@ interface Props {
   onStampCcSync?: (syncedAt: string, scannedCount: number) => Promise<void>;
 }
 
-type LiabilitySubTab = 'all' | 'creditCards' | 'productEmis' | 'loans' | 'rent' | 'premiums';
+type LiabilitySubTab = 'all' | 'creditCards' | 'productEmis' | 'loans' | 'rent' | 'premiums' | 'chits';
 
 export const LiabilitiesTab: React.FC<Props> = ({
   ledger,
@@ -59,6 +63,10 @@ export const LiabilitiesTab: React.FC<Props> = ({
 }) => {
   const [subTab, setSubTab] = useState<LiabilitySubTab>('all');
   const [modal, setModal] = useState<LiabilityModalState>(null);
+  const [chitModal, setChitModal] = useState<{
+    editItem?: ChitFundItem;
+    initialMonthIdx?: number;
+  } | null>(null);
 
   const [ccScanBusy, setCcScanBusy] = useState(false);
   const [ccScanError, setCcScanError] = useState<string | null>(null);
@@ -100,6 +108,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
   const activeLoans = ledger.loans.filter((x) => !x.deletedAt);
   const activeRents = ledger.rents.filter((x) => !x.deletedAt);
   const activePremiums = ledger.premiums.filter((x) => !x.deletedAt);
+  const activeChits = (ledger.chitFunds || []).filter((x) => !x.deletedAt);
 
   const handleScanCcGmail = async (mode: 'auto' | 'full' | 'recent' = 'auto') => {
     try {
@@ -297,6 +306,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
               ['loans', `Loans (${activeLoans.length})`],
               ['rent', `Housing (${activeRents.length})`],
               ['premiums', `Insurance (${activePremiums.length})`],
+              ['chits', `Chits (${activeChits.length})`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -324,6 +334,9 @@ export const LiabilitiesTab: React.FC<Props> = ({
           </button>
           <button className="btn-outline-sm" onClick={() => setModal({ kind: 'premium' })}>
             <Plus size={14} /> Insurance
+          </button>
+          <button className="btn-outline-sm" onClick={() => setChitModal({})}>
+            <Plus size={14} /> Chit Fund
           </button>
         </div>
       </div>
@@ -1014,6 +1027,114 @@ export const LiabilitiesTab: React.FC<Props> = ({
         </div>
       )}
 
+      {/* 6. Chit Funds Monthly Commitment (tracked as expense until chit end month) */}
+      {showSection('chits') && (
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <Coins size={18} className="icon-amber" />
+              <div>
+                <h3>Chit Funds (Monthly Expense till End Month)</h3>
+                <p className="muted-sm">
+                  Active monthly commitment:{' '}
+                  <strong>{formatINR(liabilities.chitsMonthly || 0)}/mo</strong> · Automatically
+                  stops counting after each chit&apos;s end month
+                </p>
+              </div>
+            </div>
+            <button className="btn-primary-sm" onClick={() => setChitModal({})}>
+              <Plus size={14} /> Add Chit Fund
+            </button>
+          </div>
+          {activeChits.length === 0 ? (
+            <p className="empty-state">No chit funds added yet.</p>
+          ) : (
+            <div className="compact-list">
+              {activeChits.map((c) => {
+                const s = computeChitFundItemSummary(c);
+                const enteredRows = (c.monthlyDues || [])
+                  .filter((d) => Number(d.dueAmount) > 0)
+                  .sort((a, b) => Number(a.monthIndex) - Number(b.monthIndex));
+                const nextMonthIdx = Math.min(
+                  s.tenureMonths,
+                  (enteredRows.length > 0 ? enteredRows[enteredRows.length - 1].monthIndex : 0) + 1
+                );
+
+                return (
+                  <div key={c.id} className="compact-item">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <strong>{s.name}</strong>
+                        <span
+                          className={
+                            s.status === 'Completed'
+                              ? 'pill-good'
+                              : s.status === 'Upcoming'
+                              ? 'pill-warn'
+                              : 'pill-neutral'
+                          }
+                        >
+                          {s.status}
+                        </span>
+                        {s.alreadyReceived && s.totalPaidDues > 0 && (
+                          <span className={s.profitAmount >= 0 ? 'pill-good' : 'pill-danger'}>
+                            {s.profitPct >= 0 ? 'Profit +' : 'Loss '}
+                            {s.profitPct.toFixed(1)}%
+                          </span>
+                        )}
+                      </div>
+                      <div className="muted-xs">
+                        Pool {formatINR(s.chitAmount)} · {formatMonthLabel(s.startDate.slice(0, 7))} →{' '}
+                        {formatMonthLabel(s.endDate.slice(0, 7))} · Running Total Dues:{' '}
+                        {formatINR(s.totalPaidDues)} ({s.enteredMonthsCount}/{s.tenureMonths} mo)
+                      </div>
+                    </div>
+                    <div className="compact-right">
+                      <div className="tabular" style={{ textAlign: 'right' }}>
+                        <strong>
+                          {s.status === 'Completed'
+                            ? '₹0/mo'
+                            : s.status === 'Upcoming'
+                            ? 'Starts later'
+                            : `${formatINR(s.currentMonthlyDue)}/mo`}
+                        </strong>
+                        <div className="muted-xs">
+                          {s.status === 'Completed'
+                            ? `Ended ${formatMonthLabel(s.endDate.slice(0, 7))}`
+                            : `Till ${formatMonthLabel(s.endDate.slice(0, 7))}`}
+                        </div>
+                      </div>
+                      {s.enteredMonthsCount < s.tenureMonths && (
+                        <button
+                          type="button"
+                          className="btn-outline-sm"
+                          onClick={() => setChitModal({ editItem: c, initialMonthIdx: nextMonthIdx })}
+                        >
+                          Log M{nextMonthIdx}
+                        </button>
+                      )}
+                      <button
+                        className="icon-btn"
+                        title="Edit chit fund"
+                        onClick={() => setChitModal({ editItem: c })}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        className="icon-btn-danger"
+                        onClick={() => onDelete('chitFunds', c.id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {ccImportOpen && (
         <div className="modal-backdrop" onClick={() => setCcImportOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -1173,6 +1294,15 @@ export const LiabilitiesTab: React.FC<Props> = ({
         modal={modal}
         ledger={ledger}
         onClose={() => setModal(null)}
+        onAdd={onAdd}
+        onUpdate={onUpdate}
+      />
+
+      <ChitFundModal
+        open={Boolean(chitModal)}
+        editItem={chitModal?.editItem}
+        initialMonthIdx={chitModal?.initialMonthIdx}
+        onClose={() => setChitModal(null)}
         onAdd={onAdd}
         onUpdate={onUpdate}
       />

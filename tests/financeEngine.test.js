@@ -1288,31 +1288,32 @@ describe('HTTP API Server Integration', () => {
 });
 
 describe('v6.8 Auction / ROSCA Chit Fund Tracker', () => {
-  it('computes auto end date, sums all entered dues through chit end for Profit %, and guards Available Cash', () => {
+  it('computes auto end date, tracks active chit under monthly Liabilities until endDate, and computes Running Total Profit/Loss', () => {
     assert.equal(computeChitEndDate('2025-01-10', 20), '2026-08-10');
     assert.equal(computeChitEndDate('2026-01-31', 2), '2026-02-28');
 
     const refDate = new Date(2026, 11, 13); // 2026-12-13
-    const pastTakenChit = {
-      id: 'chit-past',
-      name: 'Friends 2L Auction Chit',
+    const pastCompletedChit = {
+      id: 'chit-completed',
+      name: 'Completed 2L Chit',
       chitAmount: 200000,
       startDate: '2025-01-10',
       tenureMonths: 20,
       alreadyReceived: true,
       receivedAmount: 167000,
-      includeInAvailableCash: true, // must still stay 0 because alreadyReceived is true
       monthlyDues: [
         { monthIndex: 1, month: '2025-01', dueAmount: 9350, isPaid: true },
         { monthIndex: 2, month: '2025-02', dueAmount: 8100, isPaid: true },
         { monthIndex: 3, month: '2025-03', dueAmount: 8550, isPaid: true },
-        // Post-prize remaining dues through chit end:
+        // Remaining dues through chit end:
         { monthIndex: 4, month: '2025-04', dueAmount: 134000, isPaid: true },
       ],
     };
 
-    const pastSummary = computeChitFundItemSummary(pastTakenChit, refDate);
+    const pastSummary = computeChitFundItemSummary(pastCompletedChit, refDate);
     assert.equal(pastSummary.endDate, '2026-08-10');
+    assert.equal(pastSummary.status, 'Completed');
+    assert.equal(pastSummary.currentMonthlyDue, 0); // Stopped tracking under Liabilities after endDate
     assert.equal(pastSummary.baseMonthlyShare, 10000);
     assert.equal(pastSummary.totalPaidDues, 160000);
     assert.equal(pastSummary.receivedAmount, 167000);
@@ -1320,21 +1321,25 @@ describe('v6.8 Auction / ROSCA Chit Fund Tracker', () => {
     assert.equal(pastSummary.profitPct, 4.38);
     assert.equal(pastSummary.availableCashContribution, 0);
 
-    const futureSavingsChit = {
-      id: 'chit-future',
-      name: 'New 2026 Dec Chit',
-      chitAmount: 100000,
-      startDate: '2026-12-20',
-      tenureMonths: 10,
-      alreadyReceived: false,
-      includeInAvailableCash: true,
-      monthlyDues: [{ monthIndex: 1, month: '2026-12', dueAmount: 9200, isPaid: true }],
+    const activeOngoingChit = {
+      id: 'chit-active',
+      name: 'Sarvesh_2L_2026',
+      chitAmount: 200000,
+      startDate: '2026-01-03',
+      tenureMonths: 20, // ends 2027-08-03
+      alreadyReceived: true,
+      receivedAmount: 159000,
+      monthlyDues: [
+        { monthIndex: 11, month: '2026-11', dueAmount: 9100, isPaid: true },
+        { monthIndex: 12, month: '2026-12', dueAmount: 9200, isPaid: true },
+      ],
     };
 
-    const chitsRollup = computeChitsSummary([pastTakenChit, futureSavingsChit], refDate);
-    assert.equal(chitsRollup.totalPaidDues, 169200);
-    assert.equal(chitsRollup.totalReceivedAmount, 167000);
-    assert.equal(chitsRollup.chitAvailableCash, 9200);
+    const chitsRollup = computeChitsSummary([pastCompletedChit, activeOngoingChit], refDate);
+    assert.equal(chitsRollup.totalPaidDues, 178300);
+    assert.equal(chitsRollup.totalReceivedAmount, 326000);
+    assert.equal(chitsRollup.chitsMonthly, 9200);
+    assert.equal(chitsRollup.chitAvailableCash, 0);
 
     const report = computeFinancialReport({
       meta: { isSampleData: false },
@@ -1352,14 +1357,16 @@ describe('v6.8 Auction / ROSCA Chit Fund Tracker', () => {
       otherExpenses: [],
       friendTransactions: [],
       goals: [],
-      chitFunds: [pastTakenChit, futureSavingsChit],
+      chitFunds: [pastCompletedChit, activeOngoingChit],
     });
-    assert.equal(report.savingsAndInvestments.chitSummary.chitAvailableCash, 9200);
-    assert.equal(report.savingsAndInvestments.totalLiquidSavings, 59200);
+    assert.equal(report.liabilities.chitsMonthly, 9200);
+    assert.equal(report.liabilities.netMonthlyLiabilities, 9200);
+    assert.equal(report.savingsAndInvestments.chitSummary.chitAvailableCash, 0);
+    assert.equal(report.savingsAndInvestments.totalLiquidSavings, 50000);
 
     const merged = mergeLedgers(
-      { meta: { isSampleData: false }, chitFunds: [pastTakenChit] },
-      { meta: { isSampleData: false }, chitFunds: [pastTakenChit, futureSavingsChit] }
+      { meta: { isSampleData: false }, chitFunds: [pastCompletedChit] },
+      { meta: { isSampleData: false }, chitFunds: [pastCompletedChit, activeOngoingChit] }
     );
     assert.equal(merged.chitFunds.length, 2);
   });

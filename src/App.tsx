@@ -75,6 +75,9 @@ export function App() {
   const [driveConnected, setDriveConnected] = useState(() => isDriveSessionActive());
   const [driveExpired, setDriveExpired] = useState(() => isDriveSessionExpired());
   const [syncingDrive, setSyncingDrive] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [pullDistance, setPullDistance] = useState(0);
   const [hasUndo, setHasUndo] = useState(() => Boolean(getUndoSnapshotInfo()));
 
   const refreshDriveFlags = useCallback(() => {
@@ -88,6 +91,8 @@ export function App() {
   const selectedMonthRef = useRef<string>('');
   const syncInFlightRef = useRef(false);
   const pendingDriveLedgerRef = useRef<Ledger | null>(null);
+  const pullStartYRef = useRef<number | null>(null);
+  const pullStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     ledgerRef.current = ledger;
@@ -321,6 +326,64 @@ export function App() {
     setLedger(res.ledger);
     setReport(res.report);
   }, []);
+
+  const handleGlobalRefresh = useCallback(async () => {
+    if (refreshingAll) return;
+    setRefreshingAll(true);
+    try {
+      await fetchLiveMetalRates(true).catch(() => null);
+      if (getDriveAuthState() && ledgerRef.current) {
+        await runSilentSync(ledgerRef.current).catch(() => null);
+      }
+      const res = await api.getLedger(selectedMonthRef.current || undefined);
+      setLedger(res.ledger);
+      setReport(res.report);
+      setRefreshNonce((n) => n + 1);
+      showToast('All metrics & rates refreshed');
+    } catch {
+      showToast('Refreshed local metrics');
+    } finally {
+      setRefreshingAll(false);
+    }
+  }, [refreshingAll, runSilentSync, showToast]);
+
+  const handlePullTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (incomeModalOpen || driveModalOpen || refreshingAll) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('.modal-backdrop, input, select, textarea')) return;
+    const scrollTop = Math.max(window.scrollY || 0, document.documentElement?.scrollTop || 0);
+    if (scrollTop <= 2 && e.touches.length === 1) {
+      pullStartYRef.current = e.touches[0].clientY;
+      pullStartXRef.current = e.touches[0].clientX;
+    } else {
+      pullStartYRef.current = null;
+      pullStartXRef.current = null;
+    }
+  };
+
+  const handlePullTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (pullStartYRef.current === null || e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - pullStartYRef.current;
+    const dx = Math.abs(e.touches[0].clientX - (pullStartXRef.current ?? e.touches[0].clientX));
+    if (dy <= 0 || dx > dy) {
+      if (dx > dy) pullStartYRef.current = null;
+      setPullDistance(0);
+      return;
+    }
+    setPullDistance(Math.min(80, Math.round(dy * 0.45)));
+  };
+
+  const handlePullTouchEnd = () => {
+    if (pullStartYRef.current === null) return;
+    pullStartYRef.current = null;
+    pullStartXRef.current = null;
+    if (pullDistance >= 50 && !refreshingAll) {
+      setPullDistance(0);
+      void handleGlobalRefresh();
+      return;
+    }
+    setPullDistance(0);
+  };
 
   const handleStampCcSync = async (syncedAt: string, scannedCount: number) => {
     const res = await api.stampCcGmailSync(syncedAt, scannedCount);
@@ -588,7 +651,13 @@ export function App() {
       </aside>
 
       {/* Main Content */}
-      <div className="main-area">
+      <div
+        className="main-area"
+        onTouchStart={handlePullTouchStart}
+        onTouchMove={handlePullTouchMove}
+        onTouchEnd={handlePullTouchEnd}
+        onTouchCancel={handlePullTouchEnd}
+      >
         <header className="topbar no-print">
           <div className="topbar-title-group">
             <h1 className="page-title">
@@ -598,6 +667,16 @@ export function App() {
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn-outline-sm"
+              onClick={() => void handleGlobalRefresh()}
+              disabled={refreshingAll}
+              title="Refresh all metrics, live prices & Drive sync"
+            >
+              <RefreshCw size={14} className={refreshingAll ? 'spin' : ''} />
+              {refreshingAll ? 'Refreshing...' : 'Refresh'}
+            </button>
             {hasUndo && (
               <button className="btn-outline-sm" onClick={handleUndoSnapshot}>
                 <Undo2 size={13} /> Undo
@@ -642,7 +721,26 @@ export function App() {
           </div>
         </header>
 
-        <main className="content-wrap">
+        {(pullDistance > 6 || refreshingAll) && (
+          <div
+            className="pull-refresh-banner no-print"
+            style={{
+              height: refreshingAll ? 36 : Math.max(24, pullDistance * 0.6),
+              opacity: 1,
+            }}
+          >
+            <RefreshCw size={14} className={refreshingAll || pullDistance >= 50 ? 'spin' : ''} />
+            <span>
+              {refreshingAll
+                ? 'Refreshing all metrics & live rates...'
+                : pullDistance >= 50
+                ? 'Release to refresh page'
+                : 'Pull down to refresh'}
+            </span>
+          </div>
+        )}
+
+        <main className="content-wrap" key={refreshNonce}>
           {activeTab === 'overview' && (
             <OverviewTab
               ledger={ledger}

@@ -1628,10 +1628,28 @@ export function computeChitFundItemSummary(chit, refDate = new Date()) {
     enteredMonthsCount > 0 ? Math.round(totalPaidDues / enteredMonthsCount) : baseMonthlyShare;
   const dividendSavedSoFar = Math.round(baseMonthlyShare * enteredMonthsCount - totalPaidDues);
 
-  // Only include accumulated dues as available cash if opted-in AND not past/already-received
-  const includeInAvailableCash =
-    Boolean(chit?.includeInAvailableCash) && !alreadyReceived && status !== 'Completed';
-  const availableCashContribution = includeInAvailableCash ? totalPaidDues : 0;
+  // Running total of dues is strictly used to evaluate Profit/Loss vs receivedAmount (never inflates Available Cash).
+  // Meanwhile active chits count as a monthly liability until endDate.
+  const refYm = refIso.slice(0, 7);
+  const startYm = startDate.slice(0, 7);
+  const endYm = endDate.slice(0, 7);
+  let currentMonthlyDue = 0;
+  if (status !== 'Completed' && refYm >= startYm && refYm <= endYm) {
+    const matchedThisMonth = duesList.find(
+      (d) => String(d?.month || '') === refYm && Number(d?.dueAmount) > 0
+    );
+    if (matchedThisMonth) {
+      currentMonthlyDue = Math.max(0, Number(matchedThisMonth.dueAmount) || 0);
+    } else {
+      const enteredSorted = duesList
+        .filter((d) => Number(d?.dueAmount) > 0)
+        .sort((a, b) => Number(b?.monthIndex || 0) - Number(a?.monthIndex || 0));
+      currentMonthlyDue =
+        enteredSorted.length > 0
+          ? Math.max(0, Number(enteredSorted[0].dueAmount) || 0)
+          : baseMonthlyShare;
+    }
+  }
 
   return {
     id: chit?.id || '',
@@ -1649,8 +1667,9 @@ export function computeChitFundItemSummary(chit, refDate = new Date()) {
     dividendSavedSoFar,
     alreadyReceived,
     receivedAmount,
-    includeInAvailableCash,
-    availableCashContribution,
+    currentMonthlyDue: Number(currentMonthlyDue.toFixed(2)),
+    includeInAvailableCash: false,
+    availableCashContribution: 0,
     profitAmount,
     profitPct,
     status,
@@ -1665,7 +1684,7 @@ export function computeChitsSummary(chitFunds = [], refDate = new Date()) {
   let totalChitFaceValue = 0;
   let totalPaidDues = 0;
   let totalReceivedAmount = 0;
-  let chitAvailableCash = 0;
+  let chitsMonthly = 0;
   let totalProfitAmount = 0;
   let profitDuesDenominator = 0;
 
@@ -1676,7 +1695,7 @@ export function computeChitsSummary(chitFunds = [], refDate = new Date()) {
       totalChitFaceValue += it.chitAmount;
     }
     totalPaidDues += it.totalPaidDues;
-    chitAvailableCash += it.availableCashContribution;
+    chitsMonthly += it.currentMonthlyDue;
     if (it.alreadyReceived && it.receivedAmount > 0) {
       totalReceivedAmount += it.receivedAmount;
       totalProfitAmount += it.profitAmount;
@@ -1695,7 +1714,8 @@ export function computeChitsSummary(chitFunds = [], refDate = new Date()) {
     totalChitFaceValue: Math.round(totalChitFaceValue),
     totalPaidDues: Math.round(totalPaidDues),
     totalReceivedAmount: Math.round(totalReceivedAmount),
-    chitAvailableCash: Math.round(chitAvailableCash),
+    chitsMonthly: Math.round(chitsMonthly),
+    chitAvailableCash: 0,
     totalProfitAmount: Math.round(totalProfitAmount),
     overallProfitPct,
     items,
@@ -1805,12 +1825,14 @@ export function computeFinancialReport(ledger, options = {}) {
   const amortizedInsuranceAnnualTotal = Math.round(
     normalizedPolicies.reduce((s, p) => s + p.amortizedAnnualCost, 0)
   );
+  const chitSummary = computeChitsSummary(chitFunds, nowRef);
+  const chitsMonthly = chitSummary.chitsMonthly;
 
   // Paid bills already cleared for this cycle — exclude paid CC bills from unpaid monthly burden
   const deduplication = computeDeduplication(productEmis, unpaidCycleCcBills);
 
   const grossMonthlyLiabilities =
-    loansMonthly + productEmisMonthly + ccBillsUnpaid + rentMonthly + premiumsMonthly;
+    loansMonthly + productEmisMonthly + ccBillsUnpaid + rentMonthly + premiumsMonthly + chitsMonthly;
   const netMonthlyLiabilities = Math.max(
     0,
     grossMonthlyLiabilities - deduplication.totalDeduplicated
@@ -1835,11 +1857,10 @@ export function computeFinancialReport(ledger, options = {}) {
     (s, a) => s + Math.max(0, Number(a.monthlyContribution) || 0),
     0
   );
-  const chitSummary = computeChitsSummary(chitFunds, nowRef);
   const totalLiquidSavings =
-    (savingsAccounts.length > 0
+    savingsAccounts.length > 0
       ? totalLiquidFromAccounts
-      : Math.max(0, Number(profile.liquidSavings) || 0)) + chitSummary.chitAvailableCash;
+      : Math.max(0, Number(profile.liquidSavings) || 0);
   const totalSavingsBalance = totalLiquidSavings + totalLockedSavings;
 
   const endowmentSummary = computeEndowmentWealthSummary(premiums, nowRef);
@@ -2367,6 +2388,7 @@ export function computeFinancialReport(ledger, options = {}) {
       ccBillsUnpaid,
       rentMonthly,
       premiumsMonthly,
+      chitsMonthly,
       amortizedInsuranceAnnualTotal,
       normalizedPolicies,
       insuranceSummary,

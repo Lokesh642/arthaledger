@@ -66,6 +66,7 @@ export const OverviewTab: React.FC<Props> = ({
     { label: 'Gadget & Purchase EMIs', value: liabilities.productEmisMonthly, color: '#f59e0b' },
     { label: 'Housing & Rent', value: liabilities.rentMonthly, color: '#0ea5e9' },
     { label: 'Insurance Plans (Mo.)', value: liabilities.premiumsMonthly, color: '#14b8a6' },
+    { label: 'Chit Funds (Mo.)', value: liabilities.chitsMonthly || 0, color: '#a855f7' },
   ];
 
   const topSuggestions = suggestions.slice(0, 3);
