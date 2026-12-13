@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Coins,
   CreditCard,
@@ -15,6 +16,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   computeChitFundItemSummary,
@@ -23,18 +25,23 @@ import {
   findDuplicateCreditCardBillIds,
   formatINR,
   formatMonthLabel,
+  isPolicyDueCurrentOrNextMonth,
   normalizePremiumPolicy,
 } from '../../shared/financeEngine';
 import { scanGmailCreditCardStatements } from '../services/gmailReceiptSync';
 import type {
+  ActiveTab,
   ChitFundItem,
   CollectionName,
   CreditCardBillItem,
   FinancialReport,
+  FriendLedgerItem,
   Ledger,
+  PremiumItem,
   ProductEmiItem,
 } from '../types/finance';
 import { ChitFundModal } from './ChitFundModal';
+import { PolicyModal } from './PolicyModal';
 import { LiabilityModals, type LiabilityModalState } from './liabilities/LiabilityModals';
 import { LoanPrepaymentCard } from './liabilities/LoanPrepaymentCard';
 
@@ -49,9 +56,18 @@ interface Props {
   ) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
   onStampCcSync?: (syncedAt: string, scannedCount: number) => Promise<void>;
+  onNavigate?: (tab: ActiveTab) => void;
 }
 
-type LiabilitySubTab = 'all' | 'creditCards' | 'productEmis' | 'loans' | 'rent' | 'premiums' | 'chits';
+type LiabilitySubTab =
+  | 'all'
+  | 'creditCards'
+  | 'productEmis'
+  | 'loans'
+  | 'rent'
+  | 'premiums'
+  | 'chits'
+  | 'friends';
 
 export const LiabilitiesTab: React.FC<Props> = ({
   ledger,
@@ -60,6 +76,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
   onUpdate,
   onDelete,
   onStampCcSync,
+  onNavigate,
 }) => {
   const [subTab, setSubTab] = useState<LiabilitySubTab>('all');
   const [modal, setModal] = useState<LiabilityModalState>(null);
@@ -67,6 +84,11 @@ export const LiabilitiesTab: React.FC<Props> = ({
     editItem?: ChitFundItem;
     initialMonthIdx?: number;
   } | null>(null);
+  const [policyModal, setPolicyModal] = useState<{
+    editItem?: PremiumItem;
+  } | null>(null);
+  const [ccMonthFilter, setCcMonthFilter] = useState<string>('active');
+  const [showZeroCc, setShowZeroCc] = useState(false);
 
   const [ccScanBusy, setCcScanBusy] = useState(false);
   const [ccScanError, setCcScanError] = useState<string | null>(null);
@@ -108,7 +130,80 @@ export const LiabilitiesTab: React.FC<Props> = ({
   const activeLoans = ledger.loans.filter((x) => !x.deletedAt);
   const activeRents = ledger.rents.filter((x) => !x.deletedAt);
   const activePremiums = ledger.premiums.filter((x) => !x.deletedAt);
+  const dueInsurancePolicies = activePremiums.filter((p) => isPolicyDueCurrentOrNextMonth(p));
   const activeChits = (ledger.chitFunds || []).filter((x) => !x.deletedAt);
+  const activeFriendTxs = (ledger.friendTransactions || []).filter((x) => !x.deletedAt);
+  const friendsYouOwe = (report.friends?.byFriend || []).filter((f) => f.netBalance < 0);
+
+  const nowDt = new Date();
+  const currentYm = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}`;
+  const nextDt = new Date(nowDt.getFullYear(), nowDt.getMonth() + 1, 1);
+  const nextYm = `${nextDt.getFullYear()}-${String(nextDt.getMonth() + 1).padStart(2, '0')}`;
+
+  const ccMonths = useMemo(() => {
+    const months = new Set<string>();
+    for (const b of activeBills) {
+      if (b.billingMonth && /^\d{4}-\d{2}$/.test(b.billingMonth)) {
+        months.add(b.billingMonth);
+      }
+    }
+    return Array.from(months).sort().reverse();
+  }, [activeBills]);
+
+  const ccMonthlyTrend = useMemo(() => {
+    const byMonth = new Map<string, { month: string; yourTotal: number; count: number }>();
+    for (const b of activeBills) {
+      const m = b.billingMonth || String(b.dueDate || '').slice(0, 7);
+      if (!m || !/^\d{4}-\d{2}$/.test(m)) continue;
+      const amt = Math.max(0, Number(b.statementAmount) || 0);
+      if (amt <= 0) continue;
+      const yours = Math.max(0, amt - Math.min(amt, Math.max(0, Number(b.friendCoveredAmount) || 0)));
+      const prev = byMonth.get(m) || { month: m, yourTotal: 0, count: 0 };
+      prev.yourTotal += yours;
+      prev.count += 1;
+      byMonth.set(m, prev);
+    }
+    return Array.from(byMonth.values())
+      .sort((a, b) => b.month.localeCompare(a.month))
+      .slice(0, 6);
+  }, [activeBills]);
+
+  const visibleBills = useMemo(() => {
+    const filtered = activeBills.filter((bill) => {
+      const amt = Number(bill.statementAmount) || 0;
+      if (!showZeroCc && amt <= 0) return false;
+      const billYm = bill.billingMonth || String(bill.dueDate || '').slice(0, 7);
+      const dueYm = String(bill.dueDate || '').slice(0, 7);
+      if (ccMonthFilter === 'all') return true;
+      if (ccMonthFilter === 'active') {
+        return !bill.isPaid || billYm === currentYm || billYm === nextYm || dueYm === currentYm || dueYm === nextYm;
+      }
+      return billYm === ccMonthFilter;
+    });
+    return filtered.sort((a, b) => {
+      if (Boolean(a.isPaid) !== Boolean(b.isPaid)) return a.isPaid ? 1 : -1;
+      const mCmp = String(b.billingMonth || '').localeCompare(String(a.billingMonth || ''));
+      if (mCmp !== 0) return mCmp;
+      return (Number(b.statementAmount) || 0) - (Number(a.statementAmount) || 0);
+    });
+  }, [activeBills, ccMonthFilter, currentYm, nextYm, showZeroCc]);
+
+  const hiddenCcCount = Math.max(0, activeBills.length - visibleBills.length);
+
+  const handleSettleFriendDebt = async (friendName: string) => {
+    const matching = activeFriendTxs.filter(
+      (t) =>
+        t.status === 'pending' &&
+        t.friendName.trim().toLowerCase() === friendName.trim().toLowerCase()
+    );
+    const settledIso = new Date().toISOString().slice(0, 10);
+    for (const item of matching) {
+      await onUpdate<FriendLedgerItem>('friendTransactions', item.id, {
+        status: 'settled',
+        settledDate: settledIso,
+      });
+    }
+  };
 
   const handleScanCcGmail = async (mode: 'auto' | 'full' | 'recent' = 'auto') => {
     try {
@@ -255,6 +350,14 @@ export const LiabilitiesTab: React.FC<Props> = ({
                 </span>
               </div>
             )}
+            {(report.friends?.totalToGiveBack || 0) > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <span className="pill-warn">
+                  <Users size={13} /> Friend Debts (No Due Date):{' '}
+                  {formatINR(report.friends.totalToGiveBack)}
+                </span>
+              </div>
+            )}
           </div>
           <div className="dedup-math-box tabular">
             <div className="math-row">
@@ -301,12 +404,13 @@ export const LiabilitiesTab: React.FC<Props> = ({
           {(
             [
               ['all', 'All'],
-              ['creditCards', `Card Bills (${activeBills.length})`],
+              ['creditCards', `Card Bills (${visibleBills.length})`],
               ['productEmis', `Gadget EMIs (${activeEmis.length})`],
               ['loans', `Loans (${activeLoans.length})`],
               ['rent', `Housing (${activeRents.length})`],
-              ['premiums', `Insurance (${activePremiums.length})`],
+              ['premiums', `Insurance Due (${dueInsurancePolicies.length})`],
               ['chits', `Chits (${activeChits.length})`],
+              ['friends', `Friends (${friendsYouOwe.length})`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -331,9 +435,6 @@ export const LiabilitiesTab: React.FC<Props> = ({
           </button>
           <button className="btn-outline-sm" onClick={() => setModal({ kind: 'rent' })}>
             <Plus size={14} /> Rent
-          </button>
-          <button className="btn-outline-sm" onClick={() => setModal({ kind: 'premium' })}>
-            <Plus size={14} /> Insurance
           </button>
           <button className="btn-outline-sm" onClick={() => setChitModal({})}>
             <Plus size={14} /> Chit Fund
@@ -474,8 +575,93 @@ export const LiabilitiesTab: React.FC<Props> = ({
               </div>
             )}
 
+            {/* Monthwise CC Spend Trend + Smart View Filter */}
+            {activeBills.length > 0 && (
+              <div className="chit-box" style={{ marginBottom: 12 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontSize: 13 }}>
+                      Current &amp; Next Month Due Statements
+                    </strong>
+                    <div className="muted-xs">
+                      Showing {visibleBills.length} statement(s)
+                      {hiddenCcCount > 0
+                        ? ` · ${hiddenCcCount} historical paid / ₹0 bills used in spend trend`
+                        : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <select
+                      value={ccMonthFilter}
+                      onChange={(e) => setCcMonthFilter(e.target.value)}
+                      style={{ minWidth: 165 }}
+                    >
+                      <option value="active">Current &amp; Next Mo. + Unpaid</option>
+                      {ccMonths.map((m) => (
+                        <option key={m} value={m}>
+                          {formatMonthLabel(m)}
+                        </option>
+                      ))}
+                      <option value="all">All History ({activeBills.length})</option>
+                    </select>
+                    <label className="checkbox-row" style={{ margin: 0, fontSize: '0.76rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={showZeroCc}
+                        onChange={(e) => setShowZeroCc(e.target.checked)}
+                      />
+                      <span>Show ₹0 bills</span>
+                    </label>
+                  </div>
+                </div>
+
+                {ccMonthlyTrend.length > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="muted-xs">Monthly Trend:</span>
+                    {ccMonthlyTrend.map((t) => (
+                      <button
+                        key={t.month}
+                        type="button"
+                        onClick={() =>
+                          setCcMonthFilter((prev) => (prev === t.month ? 'active' : t.month))
+                        }
+                        className={`chit-due-chip ${ccMonthFilter === t.month ? 'paid' : ''}`}
+                        title={`View ${formatMonthLabel(t.month)} bills (${t.count})`}
+                      >
+                        <span>{formatMonthLabel(t.month)}:</span>
+                        <strong className="tabular">{formatINR(t.yourTotal)}</strong>
+                      </button>
+                    ))}
+                    {ccMonthFilter !== 'active' && (
+                      <button
+                        type="button"
+                        className="btn-outline-sm"
+                        style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                        onClick={() => setCcMonthFilter('active')}
+                      >
+                        Back to Active Due
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
           {activeBills.length === 0 ? (
             <p className="empty-state">No credit card statements added yet.</p>
+          ) : visibleBills.length === 0 ? (
+            <p className="empty-state">
+              No active/unpaid bills above ₹0 for this view. Use the month selector above or check
+              &quot;Show ₹0 bills&quot; to inspect archived statements.
+            </p>
           ) : (
             <div className="table-wrap">
               <table className="data-table responsive-cards">
@@ -492,7 +678,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {activeBills.map((bill) => {
+                  {visibleBills.map((bill) => {
                     const bd = dedup.billBreakdowns.find((b) => b.billId === bill.id);
                     const dedupAmt = bd?.deduplicatedEmiAmount || 0;
                     const friendAmt = bd?.friendCoveredAmount || bill.friendCoveredAmount || 0;
@@ -925,27 +1111,35 @@ export const LiabilitiesTab: React.FC<Props> = ({
                 <div className="title-with-icon">
                   <Shield size={18} className="icon-emerald" />
                   <div>
-                    <h3>Insurance &amp; Protection Plans</h3>
+                    <h3>Insurance Bills (Due This / Next Month)</h3>
                     <p className="muted-sm">
-                      Recurring outflow: {formatINR(liabilities.premiumsMonthly)}/mo · Amortized
-                      annual cover cost: {formatINR(liabilities.amortizedInsuranceAnnualTotal)}/yr
+                      Recurring outflow: {formatINR(liabilities.premiumsMonthly)}/mo · Paid-up
+                      one-time &amp; later renewals are managed in Wealth
                     </p>
                   </div>
                 </div>
-                <button className="btn-primary-sm" onClick={() => setModal({ kind: 'premium' })}>
-                  <Plus size={14} /> Add Policy
-                </button>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    className="btn-outline-sm"
+                    onClick={() => onNavigate('investments')}
+                  >
+                    Manage All in Wealth <ArrowUpRight size={13} />
+                  </button>
+                )}
               </div>
-              {activePremiums.length === 0 ? (
-                <p className="empty-state">No insurance policies added.</p>
+              {dueInsurancePolicies.length === 0 ? (
+                <p className="empty-state">
+                  No insurance bills due in {formatMonthLabel(currentYm)} or{' '}
+                  {formatMonthLabel(nextYm)} ({activePremiums.length} total polic
+                  {activePremiums.length === 1 ? 'y' : 'ies'} tracked in Wealth → Insurance).
+                </p>
               ) : (
                 <div className="compact-list">
-                  {activePremiums.map((p) => {
+                  {dueInsurancePolicies.map((p) => {
                     const norm = normalizePremiumPolicy(p);
                     const freqLabel =
-                      norm.frequency === 'single_one_time'
-                        ? 'Single / One-Time'
-                        : norm.frequency === 'multi_year'
+                      norm.frequency === 'multi_year'
                         ? 'Multi-Year'
                         : norm.frequency.replace('_', '-');
                     return (
@@ -964,49 +1158,26 @@ export const LiabilitiesTab: React.FC<Props> = ({
                             >
                               {norm.policyStatus}
                             </span>
-                            {norm.isAssignedToLender && (
-                              <span className="pill-neutral">Lender Assigned</span>
-                            )}
                           </div>
                           <div className="muted-xs">
                             {norm.insurerName ? `${norm.insurerName} · ` : ''}
-                            {norm.category}
-                            {norm.sumInsured > 0 ? ` · Cover ${formatINR(norm.sumInsured)}` : ''} ·{' '}
-                            {formatINR(norm.billedAmount)} ({freqLabel})
-                            {norm.frequency === 'single_one_time'
-                              ? norm.expiryDate
-                                ? ` · Paid-Up until ${norm.expiryDate}`
-                                : ' · Paid-Up'
-                              : norm.nextDueDate
-                              ? ` · Next ${norm.nextDueDate}`
-                              : ''}
-                            {p.category === 'Endowment/ULIP' && p.payoutDate
-                              ? ` · Payout ${formatINR(p.expectedPayoutAmount || 0)} on ${p.payoutDate} (in Wealth)`
+                            {norm.category} · Bill {formatINR(norm.billedAmount)} ({freqLabel})
+                            {norm.nextDueDate
+                              ? ` · Due ${norm.nextDueDate}`
+                              : norm.expiryDate
+                              ? ` · Renews ${norm.expiryDate}`
                               : ''}
                           </div>
-                          {(norm.linkedLiabilityOrAsset || norm.nomineeName) && (
-                            <div className="muted-xs">
-                              {norm.linkedLiabilityOrAsset ? `Linked: ${norm.linkedLiabilityOrAsset}` : ''}
-                              {norm.linkedLiabilityOrAsset && norm.nomineeName ? ' · ' : ''}
-                              {norm.nomineeName ? `Nominee: ${norm.nomineeName}` : ''}
-                            </div>
-                          )}
                         </div>
                         <div className="compact-right">
                           <div className="tabular" style={{ textAlign: 'right' }}>
-                            <strong>
-                              {norm.frequency === 'single_one_time'
-                                ? `${formatINR(norm.amortizedAnnualCost)}/yr`
-                                : `${formatINR(norm.monthlyCashOutflow)}/mo`}
-                            </strong>
-                            {norm.frequency === 'single_one_time' && (
-                              <div className="muted-xs">₹0/mo recurring</div>
-                            )}
+                            <strong>{formatINR(norm.billedAmount)}</strong>
+                            <div className="muted-xs">{formatINR(norm.monthlyCashOutflow)}/mo</div>
                           </div>
                           <button
                             className="icon-btn"
                             title="Edit policy"
-                            onClick={() => setModal({ kind: 'premium', editItem: p })}
+                            onClick={() => setPolicyModal({ editItem: p })}
                           >
                             <Pencil size={14} />
                           </button>
@@ -1125,6 +1296,76 @@ export const LiabilitiesTab: React.FC<Props> = ({
                         onClick={() => onDelete('chitFunds', c.id)}
                       >
                         <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 7. Friend Debts (No Due Date — Manageable under Friends tab) */}
+      {showSection('friends') && (
+        <section className="card">
+          <div className="card-header">
+            <div className="title-with-icon">
+              <Users size={18} className="icon-rose" />
+              <div>
+                <h3>Friend Debts (No Due Date)</h3>
+                <p className="muted-sm">
+                  You owe friends: <strong>{formatINR(report.friends?.totalToGiveBack || 0)}</strong>{' '}
+                  · No fixed monthly due date · Full ledger stays manageable in Friends tab
+                </p>
+              </div>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                className="btn-outline-sm"
+                onClick={() => onNavigate('friends')}
+              >
+                Manage in Friends <ArrowUpRight size={13} />
+              </button>
+            )}
+          </div>
+          {friendsYouOwe.length === 0 ? (
+            <p className="empty-state">No pending friend debts owed by you.</p>
+          ) : (
+            <div className="compact-list">
+              {friendsYouOwe.map((fr) => {
+                const owed = Math.abs(fr.netBalance);
+                const latestReason = activeFriendTxs
+                  .filter(
+                    (t) =>
+                      t.status === 'pending' &&
+                      t.direction === 'owe' &&
+                      t.friendName.trim().toLowerCase() === fr.friendName.trim().toLowerCase()
+                  )
+                  .map((t) => `${t.reason}${t.dueDate ? ` (Due ${t.dueDate})` : ''}`)
+                  .slice(0, 2)
+                  .join(' · ');
+
+                return (
+                  <div key={fr.friendName} className="compact-item">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <strong>{fr.friendName}</strong>
+                        <span className="pill-neutral">No due date</span>
+                      </div>
+                      <div className="muted-xs">
+                        {fr.pendingCount} pending entry · {latestReason || 'Payable to friend'}
+                      </div>
+                    </div>
+                    <div className="compact-right">
+                      <strong className="tabular text-rose">{formatINR(owed)}</strong>
+                      <button
+                        type="button"
+                        className="btn-outline-sm"
+                        onClick={() => void handleSettleFriendDebt(fr.friendName)}
+                      >
+                        <CheckCircle2 size={13} /> Settle
                       </button>
                     </div>
                   </div>
@@ -1303,6 +1544,15 @@ export const LiabilitiesTab: React.FC<Props> = ({
         editItem={chitModal?.editItem}
         initialMonthIdx={chitModal?.initialMonthIdx}
         onClose={() => setChitModal(null)}
+        onAdd={onAdd}
+        onUpdate={onUpdate}
+      />
+
+      <PolicyModal
+        open={Boolean(policyModal)}
+        editItem={policyModal?.editItem}
+        ledger={ledger}
+        onClose={() => setPolicyModal(null)}
         onAdd={onAdd}
         onUpdate={onUpdate}
       />

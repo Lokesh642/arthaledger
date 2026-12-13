@@ -6,6 +6,7 @@ import {
   PiggyBank,
   Plus,
   RefreshCw,
+  Shield,
   ShieldCheck,
   Trash2,
   TrendingUp,
@@ -16,6 +17,7 @@ import {
   formatINR,
   formatMonthLabel,
   GRAMS_PER_POUN,
+  normalizePremiumPolicy,
 } from '../../shared/financeEngine';
 import {
   fetchLiveMetalRates,
@@ -32,12 +34,14 @@ import type {
   GoalSubTask,
   InvestmentItem,
   Ledger,
+  PremiumItem,
   SavingsAccountItem,
   UserProfile,
 } from '../types/finance';
 import { ANIME_THEMES, GoalJourneyTrack } from './AnimeSystem';
 import { DonutBreakdown } from './Charts';
 import { ChitFundModal } from './ChitFundModal';
+import { PolicyModal } from './PolicyModal';
 
 interface Props {
   ledger: Ledger;
@@ -87,6 +91,9 @@ export const InvestmentsTab: React.FC<Props> = ({
   const [chitModal, setChitModal] = useState<{
     editItem?: ChitFundItem;
     initialMonthIdx?: number;
+  } | null>(null);
+  const [policyModal, setPolicyModal] = useState<{
+    editItem?: PremiumItem;
   } | null>(null);
 
   const [salaryDraft, setSalaryDraft] = useState(
@@ -161,7 +168,9 @@ export const InvestmentsTab: React.FC<Props> = ({
   const activeInvestments = ledger.investments.filter((x) => !x.deletedAt);
   const activeGoals = (ledger.goals || []).filter((x) => !x.deletedAt);
   const activeChits = (ledger.chitFunds || []).filter((x) => !x.deletedAt);
+  const activePremiums = (ledger.premiums || []).filter((x) => !x.deletedAt);
   const chitSummary = savingsAndInvestments.chitSummary;
+  const insuranceSummary = report.liabilities.insuranceSummary;
 
   const openChitModal = (editItem?: ChitFundItem, initialMonthIdx?: number) => {
     setChitModal({ editItem, initialMonthIdx });
@@ -643,6 +652,121 @@ export const InvestmentsTab: React.FC<Props> = ({
           </div>
         </section>
       )}
+
+      {/* Full Insurance & Protection Plans Portfolio (Moved from Debts to Wealth) */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <Shield size={18} className="icon-emerald" />
+            <div>
+              <h3>Insurance &amp; Protection Plans ({activePremiums.length})</h3>
+              <p className="muted-sm">
+                Active Cover: <strong>{formatINR(insuranceSummary?.totalSumInsured || 0)}</strong> ·
+                Amortized Cost:{' '}
+                <strong>{formatINR(report.liabilities.amortizedInsuranceAnnualTotal)}/yr</strong> ·
+                Eligible 80D: <strong>{formatINR(insuranceSummary?.tax80dEligibleTotal || 0)}</strong>
+              </p>
+            </div>
+          </div>
+          <button type="button" className="btn-primary-sm" onClick={() => setPolicyModal({})}>
+            <Plus size={14} /> Add Policy
+          </button>
+        </div>
+
+        {activePremiums.length === 0 ? (
+          <p className="empty-state">
+            No insurance policies added yet. Track Health, Term Life, Motor, Single/One-Time paid-up
+            plans, and Endowment wealth here — only policies billed this or next month appear in Debts.
+          </p>
+        ) : (
+          <div className="compact-list">
+            {activePremiums.map((p) => {
+              const norm = normalizePremiumPolicy(p);
+              const freqLabel =
+                norm.frequency === 'single_one_time'
+                  ? 'Single / One-Time'
+                  : norm.frequency === 'multi_year'
+                  ? 'Multi-Year'
+                  : norm.frequency.replace('_', '-');
+              return (
+                <div key={p.id} className="compact-item">
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <strong>{norm.policyName}</strong>
+                      <span
+                        className={
+                          norm.policyStatus === 'Expired'
+                            ? 'pill-danger'
+                            : norm.policyStatus === 'Expiring Soon'
+                            ? 'pill-warn'
+                            : 'pill-good'
+                        }
+                      >
+                        {norm.policyStatus}
+                      </span>
+                      {norm.isAssignedToLender && (
+                        <span className="pill-neutral">Lender Assigned</span>
+                      )}
+                    </div>
+                    <div className="muted-xs">
+                      {norm.insurerName ? `${norm.insurerName} · ` : ''}
+                      {norm.category}
+                      {norm.sumInsured > 0 ? ` · Cover ${formatINR(norm.sumInsured)}` : ''} ·{' '}
+                      {formatINR(norm.billedAmount)} ({freqLabel})
+                      {norm.frequency === 'single_one_time'
+                        ? norm.expiryDate
+                          ? ` · Paid-Up until ${norm.expiryDate}`
+                          : ' · Paid-Up'
+                        : norm.nextDueDate
+                        ? ` · Next ${norm.nextDueDate}`
+                        : ''}
+                      {p.category === 'Endowment/ULIP' && p.payoutDate
+                        ? ` · Payout ${formatINR(p.expectedPayoutAmount || 0)} on ${p.payoutDate}`
+                        : ''}
+                    </div>
+                    {(norm.linkedLiabilityOrAsset || norm.nomineeName) && (
+                      <div className="muted-xs">
+                        {norm.linkedLiabilityOrAsset ? `Linked: ${norm.linkedLiabilityOrAsset}` : ''}
+                        {norm.linkedLiabilityOrAsset && norm.nomineeName ? ' · ' : ''}
+                        {norm.nomineeName ? `Nominee: ${norm.nomineeName}` : ''}
+                      </div>
+                    )}
+                  </div>
+                  <div className="compact-right">
+                    <div className="tabular" style={{ textAlign: 'right' }}>
+                      <strong>
+                        {norm.frequency === 'single_one_time'
+                          ? `${formatINR(norm.amortizedAnnualCost)}/yr`
+                          : `${formatINR(norm.monthlyCashOutflow)}/mo`}
+                      </strong>
+                      <div className="muted-xs">
+                        {norm.frequency === 'single_one_time'
+                          ? 'Paid-up (₹0/mo due)'
+                          : `${formatINR(norm.amortizedAnnualCost)}/yr`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Edit policy"
+                      onClick={() => setPolicyModal({ editItem: p })}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn-danger"
+                      onClick={() => onDelete('premiums', p.id)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Goals & Life Quests Tracker (Point 6) */}
       <section className="card">
@@ -1140,6 +1264,15 @@ export const InvestmentsTab: React.FC<Props> = ({
         editItem={chitModal?.editItem}
         initialMonthIdx={chitModal?.initialMonthIdx}
         onClose={() => setChitModal(null)}
+        onAdd={onAdd}
+        onUpdate={onUpdate}
+      />
+
+      <PolicyModal
+        open={Boolean(policyModal)}
+        editItem={policyModal?.editItem}
+        ledger={ledger}
+        onClose={() => setPolicyModal(null)}
         onAdd={onAdd}
         onUpdate={onUpdate}
       />

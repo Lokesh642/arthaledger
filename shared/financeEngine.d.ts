@@ -589,6 +589,7 @@ export function toMonthlyPremium(
   expiryDate?: string
 ): number;
 export function normalizePremiumPolicy(policy: any, refDate?: Date): NormalizedPremiumPolicy;
+export function isPolicyDueCurrentOrNextMonth(policy: any, refDate?: Date): boolean;
 export function parseInsurancePolicyText(
   rawText: string,
   existingLoans?: any[]

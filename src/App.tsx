@@ -764,6 +764,7 @@ export function App() {
               onUpdate={handleUpdate}
               onDelete={handleDelete}
               onStampCcSync={handleStampCcSync}
+              onNavigate={setActiveTab}
             />
           )}
           {activeTab === 'expenses' && (

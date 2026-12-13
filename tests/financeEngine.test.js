@@ -29,6 +29,7 @@ import {
   findDuplicateCreditCardBillIds,
   formatMonthLabel,
   GRAMS_PER_POUN,
+  isPolicyDueCurrentOrNextMonth,
   mergeLedgers,
   normalizePremiumPolicy,
   parseGmailCreditCardBill,
@@ -1369,5 +1370,47 @@ describe('v6.8 Auction / ROSCA Chit Fund Tracker', () => {
       { meta: { isSampleData: false }, chitFunds: [pastCompletedChit, activeOngoingChit] }
     );
     assert.equal(merged.chitFunds.length, 2);
+  });
+});
+
+describe('v6.9 Focused Debt Window & Insurance Wealth Rules', () => {
+  it('only surfaces insurance bills due in the current or next month inside Debts and hides single-paid or far-future policies', () => {
+    const refDec = new Date(2026, 11, 13); // Dec 2026 -> cur 2026-12, next 2027-01
+
+    assert.equal(
+      isPolicyDueCurrentOrNextMonth(
+        { id: 'p-single', billedAmount: 25000, frequency: 'single_one_time', startDate: '2026-01-01', expiryDate: '2027-01-15' },
+        refDec
+      ),
+      false
+    );
+    assert.equal(
+      isPolicyDueCurrentOrNextMonth(
+        { id: 'p-zero', billedAmount: 0, frequency: 'annual', nextDueDate: '2026-12-20' },
+        refDec
+      ),
+      false
+    );
+    assert.equal(
+      isPolicyDueCurrentOrNextMonth(
+        { id: 'p-far', billedAmount: 14000, frequency: 'annual', nextDueDate: '2027-06-15', expiryDate: '2027-06-15' },
+        refDec
+      ),
+      false
+    );
+    assert.equal(
+      isPolicyDueCurrentOrNextMonth(
+        { id: 'p-next-mo', billedAmount: 12000, frequency: 'annual', nextDueDate: '2027-01-10', expiryDate: '2027-01-10' },
+        refDec
+      ),
+      true
+    );
+    assert.equal(
+      isPolicyDueCurrentOrNextMonth(
+        { id: 'p-monthly', billedAmount: 1800, frequency: 'monthly', startDate: '2026-01-01', expiryDate: '2030-01-01', nextDueDate: '2026-12-18' },
+        refDec
+      ),
+      true
+    );
   });
 });

@@ -142,6 +142,29 @@ export function normalizePremiumPolicy(policy, refDate = new Date()) {
 }
 
 /**
+ * Return true only if an insurance policy has a bill due in the current or next calendar month
+ * (excludes paid-up Single / One-Time policies, ₹0 policies, and far-future annual renewals from Debts view).
+ */
+export function isPolicyDueCurrentOrNextMonth(policy, refDate = new Date()) {
+  if (!policy || policy.deletedAt) return false;
+  const norm = policy.policyStatus ? policy : normalizePremiumPolicy(policy, refDate);
+  if (norm.billedAmount <= 0 || norm.frequency === 'single_one_time') return false;
+  if (norm.frequency === 'monthly') return norm.policyStatus !== 'Expired';
+  const curYm = `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(2, '0')}`;
+  const nxtDt = new Date(refDate.getFullYear(), refDate.getMonth() + 1, 1);
+  const nextYm = `${nxtDt.getFullYear()}-${String(nxtDt.getMonth() + 1).padStart(2, '0')}`;
+  if (norm.nextDueDate) {
+    const dueYm = String(norm.nextDueDate).slice(0, 7);
+    if (dueYm === curYm || dueYm === nextYm) return true;
+  }
+  if (norm.isAutoRenew && norm.expiryDate) {
+    const expYm = String(norm.expiryDate).slice(0, 7);
+    if (expYm === curYm || expYm === nextYm) return true;
+  }
+  return false;
+}
+
+/**
  * Compute remaining months from startDate (YYYY-MM or YYYY-MM-DD) and total tenure,
  * or directly from an explicit maturityDate (YYYY-MM-DD) when provided.
  * If dueDay is provided and today's date >= dueDay in the current month,
