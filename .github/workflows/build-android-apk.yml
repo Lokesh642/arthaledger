@@ -18,6 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
       - name: Configure Persistent Debug Signing Keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
@@ -53,7 +54,16 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="6.5.${GITHUB_RUN_NUMBER}"
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="6.9.${GITHUB_RUN_NUMBER}"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle build failed (attempt $attempt/3), retrying in 25s..."
+              sleep 25
+            fi
+          done
+          exit 1
       - name: Print APK Signing SHA-1 for Google OAuth
         run: |
           echo "### Android APK SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
