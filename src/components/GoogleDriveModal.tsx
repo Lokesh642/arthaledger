@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -13,6 +14,8 @@ import {
   disconnectDrive,
   getDriveAuthState,
   getDriveConfig,
+  isDriveSessionActive,
+  isDriveSessionExpired,
   isNativeAndroid,
   saveDriveConfig,
   syncLedgerWithDrive,
@@ -41,9 +44,19 @@ export const GoogleDriveModal: React.FC<Props> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(!config.webClientId && !config.androidClientId);
 
+  useEffect(() => {
+    if (!open) return;
+    setAuth(getDriveAuthState());
+    setConfig(getDriveConfig());
+    setErrorMsg(null);
+    setStatusMsg(null);
+  }, [open]);
+
   if (!open) return null;
 
   const native = isNativeAndroid();
+  const sessionActive = isDriveSessionActive();
+  const sessionExpired = isDriveSessionExpired();
 
   const handleSaveConfig = () => {
     saveDriveConfig(config);
@@ -56,7 +69,7 @@ export const GoogleDriveModal: React.FC<Props> = ({
       setBusy(true);
       setErrorMsg(null);
       saveDriveConfig(config);
-      const nextAuth = await connectGoogleDrive();
+      const nextAuth = await connectGoogleDrive(true);
       setAuth(nextAuth);
       onAuthChanged();
       const outcome = await syncLedgerWithDrive(ledger, 'auto');
@@ -71,6 +84,8 @@ export const GoogleDriveModal: React.FC<Props> = ({
       );
       setStatusMsg('Connected and synced!');
     } catch (err) {
+      setAuth(getDriveAuthState());
+      onAuthChanged();
       setErrorMsg(err instanceof Error ? err.message : 'Failed to connect Google Drive');
     } finally {
       setBusy(false);
@@ -83,6 +98,7 @@ export const GoogleDriveModal: React.FC<Props> = ({
       setErrorMsg(null);
       const outcome = await syncLedgerWithDrive(ledger, direction);
       setAuth(getDriveAuthState());
+      onAuthChanged();
       const msg =
         outcome.action === 'pulled'
           ? 'Pulled latest ledger from Google Drive'
@@ -92,6 +108,8 @@ export const GoogleDriveModal: React.FC<Props> = ({
       await onSyncComplete(outcome.ledger, msg);
       setStatusMsg(msg);
     } catch (err) {
+      setAuth(getDriveAuthState());
+      onAuthChanged();
       setErrorMsg(err instanceof Error ? err.message : 'Google Drive sync failed');
     } finally {
       setBusy(false);
@@ -134,9 +152,15 @@ export const GoogleDriveModal: React.FC<Props> = ({
             {auth ? (
               <div className="drive-connected-row">
                 <div>
-                  <div className="pill-good">
-                    <CheckCircle2 size={13} /> Connected {auth.userEmail ? `(${auth.userEmail})` : ''}
-                  </div>
+                  {sessionActive ? (
+                    <div className="pill-good">
+                      <CheckCircle2 size={13} /> Connected {auth.userEmail ? `(${auth.userEmail})` : ''}
+                    </div>
+                  ) : (
+                    <div className="pill-warn">
+                      <AlertTriangle size={13} /> Session Expired {auth.userEmail ? `(${auth.userEmail})` : ''}
+                    </div>
+                  )}
                   <div className="muted-xs" style={{ marginTop: 6 }}>
                     Last synced:{' '}
                     {auth.lastSyncedAt
@@ -144,9 +168,21 @@ export const GoogleDriveModal: React.FC<Props> = ({
                       : 'Not synced yet'}
                   </div>
                 </div>
-                <button type="button" className="btn-outline-sm" onClick={handleDisconnect}>
-                  <CloudOff size={13} /> Disconnect
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {!sessionActive && (
+                    <button
+                      type="button"
+                      className="btn-primary-sm"
+                      disabled={busy}
+                      onClick={handleConnect}
+                    >
+                      <Cloud size={13} /> Reconnect Google
+                    </button>
+                  )}
+                  <button type="button" className="btn-outline-sm" onClick={handleDisconnect}>
+                    <CloudOff size={13} /> Disconnect
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="drive-connected-row">
@@ -157,7 +193,7 @@ export const GoogleDriveModal: React.FC<Props> = ({
             )}
           </div>
 
-          {auth && (
+          {auth && sessionActive && (
             <div className="drive-sync-actions">
               <button
                 type="button"
@@ -216,7 +252,7 @@ export const GoogleDriveModal: React.FC<Props> = ({
               <button type="button" className="btn-outline-sm" onClick={handleSaveConfig}>
                 Save IDs
               </button>
-              {!auth && (
+              {(!auth || sessionExpired) && (
                 <button
                   type="button"
                   className="btn-primary-sm"
@@ -224,7 +260,13 @@ export const GoogleDriveModal: React.FC<Props> = ({
                   onClick={handleConnect}
                 >
                   <Cloud size={14} />{' '}
-                  {native ? 'Connect Google Drive (APK)' : 'Connect Google Drive (Web)'}
+                  {sessionExpired
+                    ? native
+                      ? 'Reconnect Google Drive (APK)'
+                      : 'Reconnect Google Drive (Web)'
+                    : native
+                    ? 'Connect Google Drive (APK)'
+                    : 'Connect Google Drive (Web)'}
                 </button>
               )}
             </div>
@@ -257,7 +299,21 @@ export const GoogleDriveModal: React.FC<Props> = ({
             </div>
           )}
 
-          {errorMsg && <div className="inline-alert warning">{errorMsg}</div>}
+          {errorMsg && (
+            <div className="inline-alert warning">
+              <span style={{ flex: 1 }}>{errorMsg}</span>
+              {/expired|reconnect|401|token/i.test(errorMsg) && (
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  disabled={busy}
+                  onClick={handleConnect}
+                >
+                  Reconnect Now
+                </button>
+              )}
+            </div>
+          )}
           {statusMsg && !errorMsg && (
             <div className="pill-good" style={{ alignSelf: 'flex-start' }}>
               {statusMsg}

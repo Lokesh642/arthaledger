@@ -1394,6 +1394,7 @@ body:has(.modal-backdrop) .quick-fab {
 .modal-form input:not([type='checkbox']),
 .modal-form select,
 .inline-profile-form input,
+.chit-box select,
 .compact-select,
 .paste-area {
   width: 100%;

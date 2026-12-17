@@ -29,6 +29,7 @@ import {
   normalizePremiumPolicy,
 } from '../../shared/financeEngine';
 import { scanGmailCreditCardStatements } from '../services/gmailReceiptSync';
+import { connectGoogleDrive } from '../services/googleDriveSync';
 import type {
   ActiveTab,
   ChitFundItem,
@@ -56,6 +57,7 @@ interface Props {
   ) => Promise<void>;
   onDelete: (collection: CollectionName, id: string) => Promise<void>;
   onStampCcSync?: (syncedAt: string, scannedCount: number) => Promise<void>;
+  onDriveAuthChanged?: () => void;
   onNavigate?: (tab: ActiveTab) => void;
 }
 
@@ -76,6 +78,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
   onUpdate,
   onDelete,
   onStampCcSync,
+  onDriveAuthChanged,
   onNavigate,
 }) => {
   const [subTab, setSubTab] = useState<LiabilitySubTab>('all');
@@ -89,6 +92,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
   } | null>(null);
   const [ccMonthFilter, setCcMonthFilter] = useState<string>('active');
   const [showZeroCc, setShowZeroCc] = useState(false);
+  const [lastCcScanMode, setLastCcScanMode] = useState<'auto' | 'full' | 'recent'>('recent');
 
   const [ccScanBusy, setCcScanBusy] = useState(false);
   const [ccScanError, setCcScanError] = useState<string | null>(null);
@@ -188,6 +192,25 @@ export const LiabilitiesTab: React.FC<Props> = ({
     });
   }, [activeBills, ccMonthFilter, currentYm, nextYm, showZeroCc]);
 
+  const visibleYourTotal = useMemo(
+    () =>
+      visibleBills.reduce((s, b) => {
+        const amt = Math.max(0, Number(b.statementAmount) || 0);
+        const fr = Math.min(amt, Math.max(0, Number(b.friendCoveredAmount) || 0));
+        return s + (amt - fr);
+      }, 0),
+    [visibleBills]
+  );
+
+  const visibleFriendTotal = useMemo(
+    () =>
+      visibleBills.reduce((s, b) => {
+        const amt = Math.max(0, Number(b.statementAmount) || 0);
+        return s + Math.min(amt, Math.max(0, Number(b.friendCoveredAmount) || 0));
+      }, 0),
+    [visibleBills]
+  );
+
   const hiddenCcCount = Math.max(0, activeBills.length - visibleBills.length);
 
   const handleSettleFriendDebt = async (friendName: string) => {
@@ -206,6 +229,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
   };
 
   const handleScanCcGmail = async (mode: 'auto' | 'full' | 'recent' = 'auto') => {
+    setLastCcScanMode(mode);
     try {
       setCcScanBusy(true);
       setCcScanError(null);
@@ -263,6 +287,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
       setCcDrafts(mapped);
       setCcImportOpen(true);
     } catch (err) {
+      onDriveAuthChanged?.();
       setCcScanError(err instanceof Error ? err.message : 'Failed to scan Gmail card bills');
     } finally {
       setCcScanBusy(false);
@@ -516,9 +541,17 @@ export const LiabilitiesTab: React.FC<Props> = ({
                 <div>
                   <h3>Credit Card Statements</h3>
                   <p className="muted-sm">
-                    Your share: {formatINR(liabilities.ccBillsYourTotal)}
-                    {liabilities.ccFriendCoveredTotal > 0
-                      ? ` (${formatINR(liabilities.ccFriendCoveredTotal)} covered by friends excluded)`
+                    {ccMonthFilter === 'active'
+                      ? `Unpaid / Active Due: ${formatINR(liabilities.ccBillsUnpaid)}`
+                      : ccMonthFilter === 'all'
+                      ? `Visible history total: ${formatINR(visibleYourTotal)}`
+                      : `${formatMonthLabel(ccMonthFilter)} share: ${formatINR(visibleYourTotal)}`}
+                    {visibleFriendTotal > 0
+                      ? ` (${formatINR(visibleFriendTotal)} covered by friends excluded)`
+                      : ccMonthFilter === 'active' &&
+                        liabilities.ccBillsUnpaid === 0 &&
+                        liabilities.ccBillsYourTotal > 0
+                      ? ` · Latest cycle settled (${formatINR(liabilities.ccBillsYourTotal)})`
                       : ''}{' '}
                     · Deduplicates linked Gadget EMIs
                   </p>
@@ -571,7 +604,31 @@ export const LiabilitiesTab: React.FC<Props> = ({
 
             {ccScanError && (
               <div className="inline-alert warning" style={{ marginBottom: 10 }}>
-                <span>{ccScanError}</span>
+                <span style={{ flex: 1 }}>{ccScanError}</span>
+                {/expired|reconnect|401|token|permission|access denied/i.test(ccScanError) && (
+                  <button
+                    type="button"
+                    className="btn-primary-sm"
+                    disabled={ccScanBusy}
+                    onClick={async () => {
+                      try {
+                        setCcScanBusy(true);
+                        await connectGoogleDrive(true);
+                        onDriveAuthChanged?.();
+                        await handleScanCcGmail(lastCcScanMode);
+                      } catch (e) {
+                        onDriveAuthChanged?.();
+                        setCcScanError(
+                          e instanceof Error ? e.message : 'Failed to reconnect Google account'
+                        );
+                      } finally {
+                        setCcScanBusy(false);
+                      }
+                    }}
+                  >
+                    Reconnect &amp; Retry
+                  </button>
+                )}
               </div>
             )}
 
@@ -600,9 +657,10 @@ export const LiabilitiesTab: React.FC<Props> = ({
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <select
+                      className="compact-select"
                       value={ccMonthFilter}
                       onChange={(e) => setCcMonthFilter(e.target.value)}
-                      style={{ minWidth: 165 }}
+                      style={{ minWidth: 165, width: 'auto' }}
                     >
                       <option value="active">Current &amp; Next Mo. + Unpaid</option>
                       {ccMonths.map((m) => (

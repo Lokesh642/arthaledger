@@ -109,7 +109,7 @@ export function isDriveSessionActive(): boolean {
   const auth = getDriveAuthState();
   if (!auth) return false;
   if (isNativeAndroid() && auth.refreshToken) return true;
-  return Date.now() < (Number(auth.expiresAt) || 0);
+  return Boolean(auth.accessToken) && Date.now() < (Number(auth.expiresAt) || 0);
 }
 
 export function isDriveSessionExpired(): boolean {
@@ -309,25 +309,41 @@ async function signInAndroidPkce(androidClientId: string): Promise<DriveAuthStat
 
 async function refreshAndroidToken(auth: DriveAuthState, androidClientId: string): Promise<DriveAuthState | null> {
   if (!auth.refreshToken || !androidClientId) return null;
-  const body = new URLSearchParams({
-    client_id: androidClientId.trim(),
-    grant_type: 'refresh_token',
-    refresh_token: auth.refreshToken,
-  });
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-  const json = await res.json();
-  if (!res.ok || !json.access_token) return null;
-  const updated: DriveAuthState = {
-    ...auth,
-    accessToken: json.access_token,
-    expiresAt: Date.now() + (Number(json.expires_in) || 3600) * 1000 - 30_000,
-  };
-  saveDriveAuthState(updated);
-  return updated;
+  try {
+    const body = new URLSearchParams({
+      client_id: androidClientId.trim(),
+      grant_type: 'refresh_token',
+      refresh_token: auth.refreshToken,
+    });
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.access_token) {
+      if (res.status === 400 || res.status === 401) {
+        // Refresh token revoked/expired (e.g., 7-day Testing cap) -> mark session expired cleanly
+        saveDriveAuthState({
+          ...auth,
+          accessToken: '',
+          refreshToken: undefined,
+          expiresAt: 0,
+        });
+      }
+      return null;
+    }
+    const updated: DriveAuthState = {
+      ...auth,
+      accessToken: json.access_token,
+      refreshToken: json.refresh_token || auth.refreshToken,
+      expiresAt: Date.now() + (Number(json.expires_in) || 3600) * 1000 - 30_000,
+    };
+    saveDriveAuthState(updated);
+    return updated;
+  } catch {
+    return null;
+  }
 }
 
 export async function connectGoogleDrive(forceConsent = false): Promise<DriveAuthState> {
@@ -343,7 +359,7 @@ export async function ensureValidAccessToken(): Promise<DriveAuthState> {
   if (!auth) {
     throw new Error('Not connected to Google');
   }
-  if (Date.now() < auth.expiresAt) {
+  if (auth.accessToken && Date.now() < auth.expiresAt) {
     return auth;
   }
   const cfg = getDriveConfig();
@@ -352,8 +368,14 @@ export async function ensureValidAccessToken(): Promise<DriveAuthState> {
     if (refreshed) return refreshed;
   }
   if (!isNativeAndroid() && cfg.webClientId) {
-    return signInWeb(cfg.webClientId, false);
+    try {
+      return await signInWeb(cfg.webClientId, false);
+    } catch {
+      saveDriveAuthState({ ...auth, accessToken: '', expiresAt: 0 });
+      throw new Error('Google session expired. Please reconnect.');
+    }
   }
+  saveDriveAuthState({ ...auth, accessToken: '', refreshToken: undefined, expiresAt: 0 });
   throw new Error('Google session expired. Please reconnect.');
 }
 
