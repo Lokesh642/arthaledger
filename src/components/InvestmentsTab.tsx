@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Trash2,
   TrendingUp,
+  Wallet,
 } from 'lucide-react';
 import {
   computeChitFundItemSummary,
@@ -62,6 +63,7 @@ const ALLOC_COLORS: Record<string, string> = {
   'Stocks / Equity': '#6366f1',
   'FD / RD': '#0ea5e9',
   'PPF / EPF / NPS': '#14b8a6',
+  'EPF / PF Account': '#38bdf8',
   'Gold / SGB': '#f59e0b',
   'Silver & Other Metals': '#94a3b8',
   'Endowment / Insurance': '#ec4899',
@@ -502,16 +504,92 @@ export const InvestmentsTab: React.FC<Props> = ({
                   {savingsAndInvestments.portfolioGainPct.toFixed(1)}%)
                 </strong>{' '}
                 · Monthly SIP {formatINR(savingsAndInvestments.totalMonthlySip)}
+                {(savingsAndInvestments.pfTotalBalance || 0) > 0
+                  ? ` · Incl. Total EPF ${formatINR(savingsAndInvestments.pfTotalBalance)}`
+                  : ''}
               </p>
             </div>
           </div>
           <DonutBreakdown
             slices={allocSlices}
-            centerLabel="Portfolio Value"
-            centerValue={formatINR(savingsAndInvestments.totalPortfolioValue)}
+            centerLabel={
+              (savingsAndInvestments.pfTotalBalance || 0) > 0 ? 'Allocated Wealth' : 'Portfolio Value'
+            }
+            centerValue={formatINR(
+              savingsAndInvestments.assetAllocationTotal ?? savingsAndInvestments.totalPortfolioValue
+            )}
           />
         </section>
       </div>
+
+      {/* Deployable Asset Worth (Loan Closure & Contingency Pool) */}
+      <section className="card">
+        <div className="card-header">
+          <div className="title-with-icon">
+            <Wallet size={18} className="icon-indigo" />
+            <div>
+              <h3>Deployable Asset Worth (Loan Closure &amp; Contingency Fund)</h3>
+              <p className="muted-sm">
+                Ready-to-use pool across Cash, Withdrawable PF (75%), Unreserved Investments &amp;
+                Un-taken Chits — helps decide loan preclosures or large expenses
+              </p>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            <strong className="tabular text-emerald" style={{ fontSize: '1.35rem' }}>
+              {formatINR(savingsAndInvestments.deployableAssetWorth ?? savingsAndInvestments.totalLiquidSavings)}
+            </strong>
+            {report.liabilities.totalLoanPrincipal > 0 && (
+              <span className="pill-good tabular">
+                Covers{' '}
+                {Math.min(
+                  100,
+                  ((savingsAndInvestments.deployableAssetWorth || 0) /
+                    report.liabilities.totalLoanPrincipal) *
+                    100
+                ).toFixed(1)}
+                % of Loan Debt ({formatINR(report.liabilities.totalLoanPrincipal)})
+              </span>
+            )}
+          </div>
+        </div>
+
+        {(savingsAndInvestments.deployableBreakdown || []).length === 0 ? (
+          <p className="empty-state">
+            Add savings accounts, EPF, or investments to calculate your deployable asset worth.
+          </p>
+        ) : (
+          <div className="compact-list">
+            {(savingsAndInvestments.deployableBreakdown || []).map((item) => (
+              <div key={item.id} className="compact-item">
+                <div>
+                  <strong>{item.label}</strong>
+                  <div className="muted-xs">
+                    {item.group} · {item.category}
+                  </div>
+                </div>
+                <strong className="tabular text-emerald">{formatINR(item.amount)}</strong>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {(savingsAndInvestments.deployableExcluded || []).length > 0 && (
+          <div className="chit-box" style={{ marginTop: 12 }}>
+            <div className="muted-xs">
+              <strong>Excluded from Deployable Pool</strong> (locked, goal-reserved, already-received
+              chit, or future maturity):
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(savingsAndInvestments.deployableExcluded || []).map((ex) => (
+                <span key={ex.id} className="pill-neutral tabular">
+                  {ex.label}: {formatINR(ex.amount)} ({ex.reason})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Liquid Savings Accounts */}
       <section className="card">
@@ -521,7 +599,7 @@ export const InvestmentsTab: React.FC<Props> = ({
             <div>
               <h3>Liquid Savings, PF &amp; High-Yield Apps</h3>
               <p className="muted-sm">
-                Emergency Liquid:{' '}
+                Cash &amp; Withdrawable PF (Liquid):{' '}
                 <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong>
                 {savingsAndInvestments.totalLockedSavings > 0
                   ? ` · Locked/Held: ${formatINR(savingsAndInvestments.totalLockedSavings)}`

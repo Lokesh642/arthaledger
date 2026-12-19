@@ -2018,14 +2018,120 @@ export function computeFinancialReport(ledger, options = {}) {
   const portfolioGain = directPortfolioValue - totalInvested;
   const portfolioGainPct = totalInvested > 0 ? (portfolioGain / totalInvested) * 100 : 0;
 
+  const pfTotalBalance = savingsAccounts
+    .filter((a) => a.bucketType === 'PF Account')
+    .reduce((s, a) => s + Math.max(0, Number(a.balance) || 0), 0);
+
   const assetAllocation = {};
   for (const inv of investments) {
     const cat = inv.category || 'Other';
     assetAllocation[cat] = (assetAllocation[cat] || 0) + resolveInvValue(inv);
   }
+  if (pfTotalBalance > 0) {
+    assetAllocation['EPF / PF Account'] = pfTotalBalance;
+  }
   if (endowmentSummary.endowmentAccruedValue > 0) {
     assetAllocation['Endowment / Insurance'] = endowmentSummary.endowmentAccruedValue;
   }
+  const assetAllocationTotal = Math.round(
+    Object.values(assetAllocation).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0)
+  );
+
+  // Deployable Asset Worth (Loan Closure / Contingency Fund):
+  // Includes: Instant Cash + Withdrawable PF + Unreserved Investments + Un-taken Chit Paid Dues
+  // Excludes: Locked PF Hold, Gold auto-linked to active Goals, Already-Received Chits, Endowment Maturity (long lock)
+  const goldReservedForGoals = goals.some(
+    (g) => g.status !== 'completed' && Array.isArray(g.subTasks) && g.subTasks.some((t) => Boolean(t?.linkWealthGold))
+  );
+  const deployableBreakdown = [];
+  const deployableExcluded = [];
+
+  if (savingsAccounts.length > 0) {
+    for (const bd of accountBreakdowns) {
+      if (bd.liquidAvailable > 0) {
+        deployableBreakdown.push({
+          id: `dep-acc-${bd.id}`,
+          label: bd.accountName,
+          category: bd.bucketType === 'PF Account' ? 'PF Withdrawable (75%)' : bd.bucketType,
+          group: 'Cash & PF',
+          amount: Math.round(bd.liquidAvailable),
+        });
+      }
+      if (bd.lockedAmount > 0) {
+        deployableExcluded.push({
+          id: `exc-acc-${bd.id}`,
+          label: bd.accountName,
+          reason: bd.bucketType === 'PF Account' ? 'PF Locked Share' : 'Cooldown / Held Cash',
+          amount: Math.round(bd.lockedAmount),
+        });
+      }
+    }
+  } else if (totalLiquidSavings > 0) {
+    deployableBreakdown.push({
+      id: 'dep-liquid-fallback',
+      label: 'Liquid Savings',
+      category: 'Cash Balance',
+      group: 'Cash & PF',
+      amount: Math.round(totalLiquidSavings),
+    });
+  }
+
+  for (const inv of investments) {
+    const val = Math.round(resolveInvValue(inv));
+    if (val <= 0) continue;
+    const isGold =
+      inv.metalType === 'gold' || (!inv.metalType && inv.category === 'Gold / SGB');
+    if (goldReservedForGoals && isGold) {
+      deployableExcluded.push({
+        id: `exc-inv-${inv.id}`,
+        label: inv.name,
+        reason: 'Reserved for Goal (Auto-added Wealth Gold)',
+        amount: val,
+      });
+    } else {
+      deployableBreakdown.push({
+        id: `dep-inv-${inv.id}`,
+        label: inv.name,
+        category: inv.category,
+        group: 'Investments',
+        amount: val,
+      });
+    }
+  }
+
+  for (const chitItem of chitSummary.items) {
+    if (!chitItem.alreadyReceived && chitItem.totalPaidDues > 0) {
+      deployableBreakdown.push({
+        id: `dep-chit-${chitItem.id}`,
+        label: chitItem.name,
+        category: 'Un-taken Chit Paid Dues',
+        group: 'Chits',
+        amount: Math.round(chitItem.totalPaidDues),
+      });
+    } else if (chitItem.alreadyReceived && (chitItem.receivedAmount > 0 || chitItem.totalPaidDues > 0)) {
+      deployableExcluded.push({
+        id: `exc-chit-${chitItem.id}`,
+        label: chitItem.name,
+        reason: 'Already Received Chit Money',
+        amount: Math.round(chitItem.receivedAmount || chitItem.totalPaidDues),
+      });
+    }
+  }
+
+  for (const ep of endowmentSummary.policies) {
+    if (ep.accruedValue > 0) {
+      deployableExcluded.push({
+        id: `exc-endow-${ep.id}`,
+        label: ep.policyName,
+        reason: `Future Endowment Payout${ep.payoutDate ? ` (${ep.payoutDate})` : ''}`,
+        amount: Math.round(ep.accruedValue),
+      });
+    }
+  }
+
+  const deployableAssetWorth = Math.round(
+    deployableBreakdown.reduce((s, item) => s + Math.max(0, Number(item.amount) || 0), 0)
+  );
 
   const goalsSummary = computeGoalsSummary(goals, goldTotalGrams, goldTotalValue);
 
@@ -2513,6 +2619,11 @@ export function computeFinancialReport(ledger, options = {}) {
       monthlySavingsContribution,
       totalInvested,
       totalPortfolioValue,
+      pfTotalBalance: Math.round(pfTotalBalance),
+      assetAllocationTotal,
+      deployableAssetWorth,
+      deployableBreakdown,
+      deployableExcluded,
       totalSecurityDeposits,
       endowmentAccruedValue: endowmentSummary.endowmentAccruedValue,
       endowmentProjectedPayout: endowmentSummary.endowmentProjectedPayout,

@@ -194,6 +194,21 @@ export interface SavingsAccountBreakdown {
   annualInterest: number;
 }
 
+export interface DeployableAssetEntry {
+  id: string;
+  label: string;
+  category: string;
+  group: 'Cash & PF' | 'Investments' | 'Chits';
+  amount: number;
+}
+
+export interface ExcludedAssetEntry {
+  id: string;
+  label: string;
+  reason: string;
+  amount: number;
+}
+
 export interface EndowmentPolicySummary {
   id: string;
   policyName: string;
@@ -472,6 +487,11 @@ export interface FinancialReport {
     monthlySavingsContribution: number;
     totalInvested: number;
     totalPortfolioValue: number;
+    pfTotalBalance: number;
+    assetAllocationTotal: number;
+    deployableAssetWorth: number;
+    deployableBreakdown: DeployableAssetEntry[];
+    deployableExcluded: ExcludedAssetEntry[];
     totalSecurityDeposits: number;
     endowmentAccruedValue: number;
     endowmentProjectedPayout: number;

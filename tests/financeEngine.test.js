@@ -1473,4 +1473,86 @@ describe('v7 Recurring Liabilities Splitup, Expense Trends & Pillar Rubrics', ()
     assert.equal(typeof latestPt.variableExpenses, 'number');
     assert.equal(typeof latestPt.totalMonthlyOutflow, 'number');
   });
+
+  it('computes Deployable Asset Worth excluding goal-linked Gold, taken Chits & Endowment while including un-taken Chits & total EPF in assetAllocation', () => {
+    const rep = computeFinancialReport({
+      meta: { isSampleData: false },
+      profile: { userName: 'Loki', monthlyIncome: 76453, targetEmergencyMonths: 6 },
+      loans: [],
+      productEmis: [],
+      creditCardBills: [],
+      rents: [],
+      premiums: [
+        {
+          id: 'lic-1',
+          policyName: 'LIC',
+          category: 'Endowment/ULIP',
+          billedAmount: 5756,
+          frequency: 'quarterly',
+          startDate: '2022-12-28',
+          expiryDate: '2047-03-28',
+          payoutDate: '2047-03-28',
+          expectedPayoutAmount: 500000,
+        },
+      ],
+      savingsAccounts: [
+        { id: 's-hdfc', accountName: 'HDFC', bucketType: 'Bank Savings', balance: 508, monthlyContribution: 0, interestRate: 2.5 },
+        { id: 's-epf', accountName: 'EPFO', bucketType: 'PF Account', balance: 239256, monthlyContribution: 7378, interestRate: 8.25, pfMaxWithdrawPct: 75, pfWithdrawFrequency: 'once_yearly' },
+        { id: 's-kuv', accountName: 'Kuvera Surplus', bucketType: 'High-Yield App', balance: 1000, monthlyContribution: 0, interestRate: 6.7, instantWithdrawPct: 100 },
+        { id: 's-slc', accountName: 'Slice Account', bucketType: 'High-Yield App', balance: 155, monthlyContribution: 0, interestRate: 6, instantWithdrawPct: 100 },
+      ],
+      investments: [
+        { id: 'i-mf', name: 'MOTILAL OSWAL MIDCAP', category: 'Mutual Funds / SIP', investedAmount: 24998, currentValue: 27401, monthlySip: 1000 },
+        { id: 'i-stk', name: 'Upstox', category: 'Stocks / Equity', investedAmount: 4391, currentValue: 8292, monthlySip: 0 },
+        { id: 'i-slv', name: 'Aura Gold Silver', category: 'Silver & Other Metals', metalType: 'silver', metalGrams: 7.9733, investedAmount: 835, currentValue: 1251, useLiveMetalPrice: false },
+        { id: 'i-gld', name: 'Aura Gold Gold', category: 'Gold / SGB', metalType: 'gold', metalGrams: 0.4015, investedAmount: 5680, currentValue: 5122, useLiveMetalPrice: false },
+      ],
+      chitFunds: [
+        {
+          id: 'ch-taken',
+          name: 'Sarvesh_2L_2026',
+          chitAmount: 200000,
+          startDate: '2026-01-03',
+          tenureMonths: 20,
+          alreadyReceived: true,
+          receivedAmount: 159000,
+          monthlyDues: [{ monthIndex: 1, month: '2026-01', dueAmount: 10000, isPaid: true }],
+        },
+        {
+          id: 'ch-untaken',
+          name: 'Future Savings Chit',
+          chitAmount: 100000,
+          startDate: '2026-12-01',
+          tenureMonths: 10,
+          alreadyReceived: false,
+          monthlyDues: [{ monthIndex: 1, month: '2026-12', dueAmount: 9000, isPaid: true }],
+        },
+      ],
+      goals: [
+        {
+          id: 'g-marriage',
+          title: 'Marriage',
+          category: 'Wedding & Gold',
+          targetAmount: 500000,
+          savedAmount: 35000,
+          status: 'active',
+          subTasks: [{ id: 'st-1', title: 'Gold', unit: 'poun', targetQty: 6, currentQty: 0, linkWealthGold: true, completed: false }],
+        },
+      ],
+      quickCommerceOrders: [],
+      otherExpenses: [],
+      friendTransactions: [],
+    });
+
+    // Cash+PF liquid (181105) + Motilal (27401) + Upstox (8292) + Silver (1251) = 218049 + Un-taken Chit (9000) = 227049
+    assert.equal(rep.savingsAndInvestments.totalLiquidSavings, 181105);
+    assert.equal(rep.savingsAndInvestments.deployableAssetWorth, 227049);
+    // Goal-linked Gold, taken Chit, Locked PF & Endowment appear in excluded list
+    assert.ok(rep.savingsAndInvestments.deployableExcluded.some((x) => x.label === 'Aura Gold Gold'));
+    assert.ok(rep.savingsAndInvestments.deployableExcluded.some((x) => x.label === 'Sarvesh_2L_2026'));
+    assert.ok(rep.savingsAndInvestments.deployableExcluded.some((x) => x.label === 'LIC'));
+    // Total PF Account balance (239256) included in Investment Asset Allocation chart
+    assert.equal(rep.savingsAndInvestments.pfTotalBalance, 239256);
+    assert.equal(rep.savingsAndInvestments.assetAllocation['EPF / PF Account'], 239256);
+  });
 });
