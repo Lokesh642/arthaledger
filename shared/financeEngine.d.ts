@@ -64,6 +64,10 @@ export interface MonthlyTrendPoint {
   liabilities: number;
   foodDelivery: number;
   otherExpenses: number;
+  chitsMonth: number;
+  ccBillsMonth: number;
+  variableExpenses: number;
+  totalMonthlyOutflow: number;
   sips: number;
   surplus: number;
 }
@@ -156,6 +160,8 @@ export interface FriendBalanceRow {
 export interface FriendLedgerSummary {
   totalToGetBack: number;
   totalToGiveBack: number;
+  netToGetBack: number;
+  netToGiveBack: number;
   netFriendBalance: number;
   pendingCount: number;
   settledCount: number;
@@ -436,7 +442,12 @@ export interface FinancialReport {
     ccBillsUnpaid: number;
     rentMonthly: number;
     premiumsMonthly: number;
+    insuranceMonthlyOnly: number;
+    insurancePeriodicMonthlyEq: number;
     chitsMonthly: number;
+    unpaidCcNet: number;
+    recurringMonthlyLiabilities: number;
+    recurringDtiRatio: number;
     amortizedInsuranceAnnualTotal: number;
     normalizedPolicies: NormalizedPremiumPolicy[];
     insuranceSummary: InsuranceSummary;
@@ -522,6 +533,7 @@ export interface FinancialReport {
       score: number;
       max: number;
       metric: string;
+      hint: string;
     }>;
   };
   suggestions: SuggestionItem[];
@@ -596,6 +608,7 @@ export function parseInsurancePolicyText(
 ): ParsedInsurancePolicyResult;
 export function formatINR(amount: number): string;
 export function formatMonthLabel(ym?: string): string;
+export function formatOrdinalDay(day?: number): string;
 export function computeDeduplication(productEmis: any[], creditCardBills: any[]): DeduplicationResult;
 export function computeCreditUtilization(creditCardBills: any[]): CreditUtilizationSummary;
 export function computeLoanPrepayment(

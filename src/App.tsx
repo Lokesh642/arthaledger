@@ -563,10 +563,6 @@ export function App() {
       label: 'Liabilities & EMIs',
       shortLabel: 'Debts',
       icon: <CreditCard size={18} />,
-      badge:
-        report.liabilities.deduplicatedOverlapTotal > 0
-          ? `−₹${Math.round(report.liabilities.deduplicatedOverlapTotal / 1000)}k`
-          : undefined,
     },
     { id: 'expenses', label: 'Expenses & Delivery', shortLabel: 'Spend', icon: <Bike size={18} /> },
     {

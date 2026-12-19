@@ -55,7 +55,7 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           for attempt in 1 2 3; do
-            if ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="6.9.${GITHUB_RUN_NUMBER}"; then
+            if ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace -PappVersionCode=$((10 + GITHUB_RUN_NUMBER)) -PappVersionName="7.0.${GITHUB_RUN_NUMBER}"; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then

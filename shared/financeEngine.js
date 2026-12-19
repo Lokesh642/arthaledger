@@ -296,6 +296,28 @@ export function formatMonthLabel(ym) {
 }
 
 /**
+ * Format a day of month with English ordinal suffix (1st, 2nd, 3rd, 4th...).
+ * @param {number|string|undefined} day
+ * @returns {string}
+ */
+export function formatOrdinalDay(day) {
+  const n = Math.round(Number(day) || 0);
+  if (n <= 0) return '';
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+/**
  * Smart deduplication between Credit Card Bills and Product EMIs.
  * If a Product EMI is billed on a Credit Card and marked as includedInCardBill,
  * its monthly EMI is subtracted from the combined gross liabilities so it isn't double-counted.
@@ -1191,19 +1213,17 @@ export function computeMonthlyTrends(ledger, refDate = new Date(), monthsCount =
   const creditCardBills = (ledger?.creditCardBills || []).filter((x) => !x.deletedAt);
   const rents = (ledger?.rents || []).filter((x) => !x.deletedAt);
   const premiums = (ledger?.premiums || []).filter((x) => !x.deletedAt);
+  const chitFunds = (ledger?.chitFunds || []).filter((x) => !x.deletedAt);
   const investments = (ledger?.investments || []).filter((x) => !x.deletedAt);
   const qcOrders = (ledger?.quickCommerceOrders || []).filter((x) => !x.deletedAt);
   const otherExps = (ledger?.otherExpenses || []).filter((x) => !x.deletedAt);
 
   const sips = investments.reduce((s, inv) => s + Math.max(0, Number(inv.monthlySip) || 0), 0);
   const rentSum = rents.reduce((s, r) => s + Math.max(0, Number(r.monthlyAmount) || 0), 0);
-  const premSum = premiums.reduce((s, p) => s + toMonthlyPremium(p.amount, p.frequency), 0);
-  const ccDedup = computeDeduplication(productEmis, creditCardBills);
-  const ccBase = creditCardBills.reduce(
-    (s, b) =>
-      s + Math.max(0, (Number(b.statementAmount) || 0) - (Number(b.friendCoveredAmount) || 0)),
-    0
-  );
+  const premMonthlyOnly = premiums
+    .map((p) => normalizePremiumPolicy(p, refDate))
+    .filter((p) => p.frequency === 'monthly' && p.policyStatus !== 'Expired')
+    .reduce((s, p) => s + p.monthlyCashOutflow, 0);
 
   const points = [];
   for (let i = monthsCount - 1; i >= 0; i -= 1) {
@@ -1227,13 +1247,41 @@ export function computeMonthlyTrends(ledger, refDate = new Date(), monthsCount =
       })
       .reduce((s, e) => s + Math.max(0, Number(e.monthlyEmi) || 0), 0);
 
-    // Only apply full CC statement for the latest month so historical months don't over-estimate
-    const ccPart = i === 0 ? Math.max(0, ccBase - ccDedup.totalDeduplicated) : 0;
-    const liabilities = Math.round(loansForMonth + emisForMonth + rentSum + premSum + ccPart);
+    const chitsMonth = chitFunds.reduce((sum, chit) => {
+      const startYm = String(chit.startDate || '').slice(0, 7);
+      const endDate = chit.endDate || computeChitEndDate(chit.startDate, chit.tenureMonths);
+      const endYm = String(endDate || '').slice(0, 7);
+      if (startYm && monthKey < startYm) return sum;
+      if (endYm && monthKey > endYm) return sum;
+      const dueRow = (chit.monthlyDues || []).find((d) => String(d?.month || '') === monthKey);
+      if (dueRow && Number(dueRow.dueAmount) > 0) return sum + Number(dueRow.dueAmount);
+      return sum;
+    }, 0);
+
+    const monthBills = creditCardBills.filter((b) => {
+      const bm = String(b.billingMonth || b.dueDate || '').slice(0, 7);
+      return bm === monthKey && (Number(b.statementAmount) || 0) > 0;
+    });
+    const monthBillDedup = computeDeduplication(productEmis, monthBills);
+    const monthBillsRaw = monthBills.reduce(
+      (s, b) =>
+        s +
+        Math.max(
+          0,
+          (Number(b.statementAmount) || 0) -
+            Math.min(Number(b.statementAmount) || 0, Math.max(0, Number(b.friendCoveredAmount) || 0))
+        ),
+      0
+    );
+    const ccBillsMonth = Math.max(0, Math.round(monthBillsRaw - monthBillDedup.totalDeduplicated));
+
+    const liabilities = Math.round(loansForMonth + emisForMonth + rentSum + premMonthlyOnly + chitsMonth);
 
     const foodDelivery = computeQuickCommerceSummary(qcOrders, monthKey).totalSpend;
     const otherExpenses = computeOtherExpensesSummary(otherExps, monthKey).totalSpend;
-    const surplus = Math.round(income - liabilities - foodDelivery - otherExpenses - sips);
+    const variableExpenses = Math.round(foodDelivery + otherExpenses);
+    const totalMonthlyOutflow = Math.round(liabilities + variableExpenses + ccBillsMonth + sips);
+    const surplus = Math.round(income - liabilities - variableExpenses - sips);
 
     points.push({
       month: monthKey,
@@ -1242,6 +1290,10 @@ export function computeMonthlyTrends(ledger, refDate = new Date(), monthsCount =
       liabilities,
       foodDelivery: Math.round(foodDelivery),
       otherExpenses: Math.round(otherExpenses),
+      chitsMonth: Math.round(chitsMonth),
+      ccBillsMonth,
+      variableExpenses,
+      totalMonthlyOutflow,
       sips: Math.round(sips),
       surplus,
     });
@@ -1296,10 +1348,20 @@ export function computeFriendLedgerSummary(transactions = []) {
   const byFriend = Array.from(friendMap.values()).sort(
     (a, b) => Math.abs(b.netBalance) - Math.abs(a.netBalance)
   );
+  const netToGetBack = byFriend.reduce(
+    (s, f) => s + (f.netBalance > 0 ? f.netBalance : 0),
+    0
+  );
+  const netToGiveBack = byFriend.reduce(
+    (s, f) => s + (f.netBalance < 0 ? Math.abs(f.netBalance) : 0),
+    0
+  );
 
   return {
     totalToGetBack,
     totalToGiveBack,
+    netToGetBack,
+    netToGiveBack,
     netFriendBalance: totalToGetBack - totalToGiveBack,
     pendingCount,
     settledCount,
@@ -1845,6 +1907,10 @@ export function computeFinancialReport(ledger, options = {}) {
   );
   const normalizedPolicies = premiums.map((p) => normalizePremiumPolicy(p, nowRef));
   const premiumsMonthly = normalizedPolicies.reduce((s, p) => s + p.monthlyCashOutflow, 0);
+  const insuranceMonthlyOnly = normalizedPolicies
+    .filter((p) => p.frequency === 'monthly' && p.policyStatus !== 'Expired')
+    .reduce((s, p) => s + p.monthlyCashOutflow, 0);
+  const insurancePeriodicMonthlyEq = Math.max(0, Math.round(premiumsMonthly - insuranceMonthlyOnly));
   const amortizedInsuranceAnnualTotal = Math.round(
     normalizedPolicies.reduce((s, p) => s + p.amortizedAnnualCost, 0)
   );
@@ -1853,6 +1919,10 @@ export function computeFinancialReport(ledger, options = {}) {
 
   // Paid bills already cleared for this cycle — exclude paid CC bills from unpaid monthly burden
   const deduplication = computeDeduplication(productEmis, unpaidCycleCcBills);
+  const unpaidCcNet = Math.max(0, Math.round(ccBillsUnpaid - deduplication.totalDeduplicated));
+  const recurringMonthlyLiabilities = Math.round(
+    loansMonthly + productEmisMonthly + rentMonthly + chitsMonthly + insuranceMonthlyOnly
+  );
 
   const grossMonthlyLiabilities =
     loansMonthly + productEmisMonthly + ccBillsUnpaid + rentMonthly + premiumsMonthly + chitsMonthly;
@@ -1973,8 +2043,10 @@ export function computeFinancialReport(ledger, options = {}) {
     totalLivingAndFoodSpend;
   const unallocatedMonthlySurplus = monthlyIncome - totalCommittedOutflow;
   const dtiRatio = monthlyIncome > 0 ? (netMonthlyLiabilities / monthlyIncome) * 100 : 0;
+  const recurringDtiRatio =
+    monthlyIncome > 0 ? (recurringMonthlyLiabilities / monthlyIncome) * 100 : 0;
   const salaryDaysForDebt =
-    monthlyIncome > 0 ? Math.min(30, (netMonthlyLiabilities / monthlyIncome) * 30) : 0;
+    monthlyIncome > 0 ? Math.min(30, (recurringMonthlyLiabilities / monthlyIncome) * 30) : 0;
   const livingExpensesPctOfIncome =
     monthlyIncome > 0 ? (totalLivingAndFoodSpend / monthlyIncome) * 100 : 0;
   const investmentRate = monthlyIncome > 0 ? (totalMonthlySip / monthlyIncome) * 100 : 0;
@@ -2002,13 +2074,13 @@ export function computeFinancialReport(ledger, options = {}) {
   const emergencyRunwayMonths =
     essentialMonthlyBurn > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
 
-  // Net worth snapshot includes locked PF/hold + Security Deposits + Endowment accrued + Portfolio + Friend receivable
+  // Net worth snapshot includes locked PF/hold + Security Deposits + Endowment accrued + Portfolio + Net Friend balances
   const totalAssets =
-    totalSavingsBalance + totalPortfolioValue + friends.totalToGetBack + totalSecurityDeposits;
+    totalSavingsBalance + totalPortfolioValue + friends.netToGetBack + totalSecurityDeposits;
   const totalDebtBalance =
     totalLoanPrincipal +
     ccBillsUnpaid +
-    friends.totalToGiveBack +
+    friends.netToGiveBack +
     activeProductEmis.reduce(
       (s, e) =>
         s +
@@ -2411,7 +2483,12 @@ export function computeFinancialReport(ledger, options = {}) {
       ccBillsUnpaid,
       rentMonthly,
       premiumsMonthly,
+      insuranceMonthlyOnly: Math.round(insuranceMonthlyOnly),
+      insurancePeriodicMonthlyEq,
       chitsMonthly,
+      unpaidCcNet,
+      recurringMonthlyLiabilities,
+      recurringDtiRatio,
       amortizedInsuranceAnnualTotal,
       normalizedPolicies,
       insuranceSummary,
@@ -2496,11 +2573,46 @@ export function computeFinancialReport(ledger, options = {}) {
       monthlyInterestBurn: debtPayoffComparison.monthlyInterestBurn,
       nextActions,
       pillars: [
-        { key: 'dti', label: 'Liability Load (DTI)', score: dtiScore, max: 25, metric: `${dtiRatio.toFixed(1)}% of salary` },
-        { key: 'invest', label: 'Savings & SIP Rate', score: investScore, max: 25, metric: `${savingsAndInvestmentRate.toFixed(1)}% of salary` },
-        { key: 'emergency', label: 'Emergency Runway', score: emergencyScore, max: 20, metric: `${emergencyRunwayMonths.toFixed(1)} mo (burn ${formatINR(essentialMonthlyBurn)}/mo)` },
-        { key: 'lifestyle', label: 'Expenses & Delivery', score: lifestyleScore, max: 15, metric: `${livingExpensesPctOfIncome.toFixed(1)}% of salary` },
-        { key: 'protection', label: 'Insurance & Debt Quality', score: protectionScore, max: 15, metric: `${hasHealthInsurance ? 'Health ✓' : 'No Health'} · ${hasTermLife ? 'Term ✓' : 'No Term'} · ${wair.toFixed(1)}% APR` },
+        {
+          key: 'dti',
+          label: 'Liability Load (DTI)',
+          score: dtiScore,
+          max: 25,
+          metric: `${dtiRatio.toFixed(1)}% of salary`,
+          hint: '25 pts at ≤25% DTI · ≤35%: 21 · ≤45%: 15 · ≤55%: 9 · >55%: 4 pts',
+        },
+        {
+          key: 'invest',
+          label: 'Savings & SIP Rate',
+          score: investScore,
+          max: 25,
+          metric: `${savingsAndInvestmentRate.toFixed(1)}% of salary`,
+          hint: '25 pts at ≥30% SIP+Savings · ≥20%: 20 · ≥12%: 14 · ≥5%: 8 pts',
+        },
+        {
+          key: 'emergency',
+          label: 'Emergency Runway',
+          score: emergencyScore,
+          max: 20,
+          metric: `${emergencyRunwayMonths.toFixed(1)} mo (burn ${formatINR(essentialMonthlyBurn)}/mo)`,
+          hint: '20 pts at ≥6 mo liquid runway · ≥4 mo: 15 · ≥2 mo: 10 · ≥1 mo: 5 pts',
+        },
+        {
+          key: 'lifestyle',
+          label: 'Expenses & Delivery',
+          score: lifestyleScore,
+          max: 15,
+          metric: `${livingExpensesPctOfIncome.toFixed(1)}% of salary`,
+          hint: '15 pts at ≤8% variable spend · ≤14%: 12 · ≤22%: 8 · ≤30%: 4 pts',
+        },
+        {
+          key: 'protection',
+          label: 'Insurance & Debt Quality',
+          score: protectionScore,
+          max: 15,
+          metric: `${hasHealthInsurance ? 'Health ✓' : 'No Health'} · ${hasTermLife ? 'Term ✓' : 'No Term'} · ${wair.toFixed(1)}% APR`,
+          hint: '15 pts = Health (5) + Term (3) + Rider (1) + Base (2) + Low-APR Debt (up to 4)',
+        },
       ],
     },
     suggestions,

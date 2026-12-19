@@ -174,12 +174,15 @@ export const CashflowAllocationBar: React.FC<CashflowBarProps> = ({
   surplus,
 }) => {
   const denom = Math.max(income, liabilities + sips + quickCommerce + otherExpenses, 1);
+  const isDeficit = surplus < 0;
   const segs = [
     { label: 'Net Liabilities', value: liabilities, color: '#e11d48' },
     { label: 'Bike, Fuel & Travel', value: otherExpenses, color: '#a855f7' },
     { label: 'Swiggy & Zepto', value: quickCommerce, color: '#f97316' },
-    { label: 'Investments / SIPs', value: sips, color: '#059669' },
-    { label: 'Unallocated Surplus', value: Math.max(0, surplus), color: '#3b82f6' },
+    { label: 'SIPs & Monthly Savings', value: sips, color: '#059669' },
+    ...(isDeficit
+      ? []
+      : [{ label: 'Unallocated Surplus', value: surplus, color: '#3b82f6' }]),
   ];
 
   return (
@@ -211,6 +214,18 @@ export const CashflowAllocationBar: React.FC<CashflowBarProps> = ({
             </div>
           </div>
         ))}
+        {isDeficit && (
+          <div className="cashflow-legend-item">
+            <span className="legend-dot" style={{ backgroundColor: '#fb7185' }} />
+            <div>
+              <div className="cf-legend-label">Deficit (Outflow &gt; Income)</div>
+              <div className="cf-legend-val tabular text-rose">
+                −{formatINR(Math.abs(surplus))}{' '}
+                <small>{income > 0 ? `(${((Math.abs(surplus) / income) * 100).toFixed(1)}%)` : ''}</small>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -313,6 +328,198 @@ export const MonthlyTrendChart: React.FC<TrendChartProps> = ({ points }) => {
         <span className={active.surplus >= 0 ? 'text-emerald' : 'text-rose'}>
           Surplus {formatINR(active.surplus)}
         </span>
+      </div>
+    </div>
+  );
+};
+
+type ExpenseSeriesMode = 'living' | 'living_cc_chit' | 'all_outflow';
+
+export const MonthlyExpenseLineChart: React.FC<TrendChartProps> = ({ points }) => {
+  const [mode, setMode] = useState<ExpenseSeriesMode>('living');
+  const [activeIdx, setActiveIdx] = useState<number>(Math.max(0, (points?.length || 1) - 1));
+
+  if (!points || points.length === 0) {
+    return <div className="empty-chart">No monthly expense data yet</div>;
+  }
+
+  const getValue = (pt: MonthlyTrendPoint): number => {
+    if (mode === 'living') return (pt.variableExpenses ?? pt.foodDelivery + pt.otherExpenses) || 0;
+    if (mode === 'living_cc_chit') {
+      return (
+        ((pt.variableExpenses ?? pt.foodDelivery + pt.otherExpenses) || 0) +
+        (pt.chitsMonth || 0) +
+        (pt.ccBillsMonth || 0)
+      );
+    }
+    return pt.totalMonthlyOutflow ?? pt.liabilities + pt.foodDelivery + pt.otherExpenses + pt.sips;
+  };
+
+  const vals = points.map(getValue);
+  const rawMax = Math.max(1000, ...vals);
+  const maxY = Math.ceil(rawMax * 1.15);
+
+  const W = 640;
+  const H = 205;
+  const padL = 56;
+  const padR = 24;
+  const padT = 18;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const coords = points.map((pt, i) => {
+    const x =
+      points.length === 1
+        ? padL + plotW / 2
+        : padL + (i / (points.length - 1)) * plotW;
+    const y = padT + plotH - (vals[i] / maxY) * plotH;
+    return { x, y, pt, val: vals[i], idx: i };
+  });
+
+  const linePath = coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+  const areaPath =
+    coords.length > 0
+      ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+    val: Math.round(maxY * t),
+    y: padT + plotH - plotH * t,
+  }));
+
+  const formatShortY = (v: number) => {
+    if (v === 0) return '₹0';
+    if (v >= 100000) return `₹${(v / 100000).toFixed(1)}L`;
+    if (v >= 1000) return `₹${Math.round(v / 1000)}k`;
+    return `₹${v}`;
+  };
+
+  const safeIdx = Math.min(activeIdx, coords.length - 1);
+  const selected = coords[safeIdx];
+  const prevVal = safeIdx > 0 ? vals[safeIdx - 1] : null;
+  const momDelta = prevVal !== null ? selected.val - prevVal : null;
+  const momPct = prevVal && prevVal > 0 && momDelta !== null ? (momDelta / prevVal) * 100 : null;
+
+  return (
+    <div className="trend-chart-wrap">
+      <div className="expense-trend-toolbar">
+        <div className="filter-pills">
+          {(
+            [
+              ['living', 'Living & Delivery'],
+              ['living_cc_chit', 'Living + Chits + CC'],
+              ['all_outflow', 'Total Monthly Outflow'],
+            ] as Array<[ExpenseSeriesMode, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`filter-pill ${mode === id ? 'active' : ''}`}
+              onClick={() => setMode(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {momDelta !== null && (
+          <span className={`tabular ${momDelta <= 0 ? 'pill-good' : 'pill-warn'}`}>
+            MoM: {momDelta >= 0 ? '+' : '−'}
+            {formatINR(Math.abs(momDelta))}
+            {momPct !== null ? ` (${momPct >= 0 ? '+' : ''}${momPct.toFixed(1)}%)` : ''}
+          </span>
+        )}
+      </div>
+
+      <svg viewBox={`0 0 ${W} ${H}`} className="expense-line-svg" role="img" aria-label="Monthly expense trend line chart">
+        <defs>
+          <linearGradient id="expenseAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {yTicks.map((tick) => (
+          <g key={tick.val}>
+            <line
+              x1={padL}
+              y1={tick.y}
+              x2={W - padR}
+              y2={tick.y}
+              stroke="var(--border)"
+              strokeDasharray="4 4"
+            />
+            <text
+              x={padL - 8}
+              y={tick.y + 4}
+              textAnchor="end"
+              className="line-axis-label tabular"
+            >
+              {formatShortY(tick.val)}
+            </text>
+          </g>
+        ))}
+
+        {areaPath && <path d={areaPath} fill="url(#expenseAreaGrad)" />}
+        {linePath && (
+          <path
+            d={linePath}
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {coords.map((c) => {
+          const isSel = c.idx === safeIdx;
+          return (
+            <g
+              key={c.pt.month}
+              style={{ cursor: 'pointer' }}
+              onMouseEnter={() => setActiveIdx(c.idx)}
+              onClick={() => setActiveIdx(c.idx)}
+            >
+              <circle cx={c.x} cy={c.y} r={16} fill="transparent" />
+              <circle
+                cx={c.x}
+                cy={c.y}
+                r={isSel ? 6 : 4}
+                fill={isSel ? 'var(--accent)' : 'var(--surface)'}
+                stroke="var(--accent)"
+                strokeWidth="2.5"
+              />
+              <text
+                x={c.x}
+                y={H - 10}
+                textAnchor="middle"
+                className={`line-axis-label ${isSel ? 'active' : ''}`}
+              >
+                {c.pt.month}
+              </text>
+              {(isSel || coords.length <= 6) && (
+                <text
+                  x={c.x}
+                  y={Math.max(12, c.y - 10)}
+                  textAnchor="middle"
+                  className="line-val-label tabular"
+                >
+                  {formatShortY(c.val)}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+
+      <div className="trend-hover-summary tabular">
+        <strong>{selected.pt.month}</strong>
+        <span>Food {formatINR(selected.pt.foodDelivery)}</span>
+        <span>Bike/Travel {formatINR(selected.pt.otherExpenses)}</span>
+        {(selected.pt.chitsMonth || 0) > 0 && <span>Chit {formatINR(selected.pt.chitsMonth)}</span>}
+        {(selected.pt.ccBillsMonth || 0) > 0 && <span>CC Bill {formatINR(selected.pt.ccBillsMonth)}</span>}
+        <strong>Selected: {formatINR(selected.val)}</strong>
       </div>
     </div>
   );

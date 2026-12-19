@@ -28,6 +28,7 @@ import {
   deduplicateImportedTransactions,
   findDuplicateCreditCardBillIds,
   formatMonthLabel,
+  formatOrdinalDay,
   GRAMS_PER_POUN,
   isPolicyDueCurrentOrNextMonth,
   mergeLedgers,
@@ -1412,5 +1413,64 @@ describe('v6.9 Focused Debt Window & Insurance Wealth Rules', () => {
       ),
       true
     );
+  });
+});
+
+describe('v7 Recurring Liabilities Splitup, Expense Trends & Pillar Rubrics', () => {
+  it('separates monthly recurring liabilities from unpaid CC statements and annual insurance, formats ordinal days, and includes pillar rubrics', () => {
+    assert.equal(formatOrdinalDay(1), '1st');
+    assert.equal(formatOrdinalDay(2), '2nd');
+    assert.equal(formatOrdinalDay(3), '3rd');
+    assert.equal(formatOrdinalDay(11), '11th');
+    assert.equal(formatOrdinalDay(22), '22nd');
+
+    const report = computeFinancialReport(
+      {
+        meta: { isSampleData: false },
+        profile: { userName: 'Loki', monthlyIncome: 76453, targetEmergencyMonths: 6 },
+        loans: [
+          { id: 'l1', name: 'Personal Loan', loanType: 'Personal', monthlyEmi: 12000, interestRate: 11, remainingMonths: 24 },
+        ],
+        productEmis: [],
+        creditCardBills: [
+          { id: 'cc1', cardName: 'HDFC', statementAmount: 18000, billingMonth: '2026-12', dueDate: '2026-12-25', isPaid: false, apr: 40 },
+        ],
+        rents: [{ id: 'r1', label: 'Flat', monthlyAmount: 8000, dueDay: 3, securityDeposit: 0 }],
+        premiums: [
+          { id: 'pm1', policyName: 'Monthly Rider', category: 'Personal Accident', billedAmount: 500, frequency: 'monthly', startDate: '2026-01-01', expiryDate: '2030-01-01', nextDueDate: '2026-12-20' },
+          { id: 'pm2', policyName: 'Annual Health', category: 'Health', sumInsured: 1000000, billedAmount: 12000, frequency: 'annual', startDate: '2026-06-01', expiryDate: '2027-06-01', nextDueDate: '2027-06-01' },
+        ],
+        chitFunds: [
+          { id: 'ch1', name: 'Active Chit', chitAmount: 200000, startDate: '2026-01-03', tenureMonths: 20, alreadyReceived: false, monthlyDues: [{ monthIndex: 12, month: '2026-12', dueAmount: 9200, isPaid: true }] },
+        ],
+        savingsAccounts: [{ id: 's1', accountName: 'Bank', bucketType: 'Emergency Fund', balance: 150000, monthlyContribution: 5000, interestRate: 3 }],
+        investments: [],
+        quickCommerceOrders: [{ id: 'q1', platform: 'Zepto', title: 'Milk', category: 'Groceries & Essentials', amount: 625, date: '2026-12-10' }],
+        otherExpenses: [{ id: 'o1', title: 'Fuel', category: 'Fuel', amount: 2761, date: '2026-12-12' }],
+        friendTransactions: [
+          { id: 'f1', friendName: 'Arjun', direction: 'give', amount: 3000, status: 'pending', date: '2026-12-01' },
+          { id: 'f2', friendName: 'Arjun', direction: 'owe', amount: 850, status: 'pending', date: '2026-12-02' },
+        ],
+        goals: [],
+      },
+      { month: '2026-12' }
+    );
+
+    // Monthly recurring = Loan (12000) + Rent (8000) + Active Chit (9200) + Monthly Ins (500) = 29700
+    assert.equal(report.liabilities.insuranceMonthlyOnly, 500);
+    assert.equal(report.liabilities.insurancePeriodicMonthlyEq, 1000);
+    assert.equal(report.liabilities.unpaidCcNet, 18000);
+    assert.equal(report.liabilities.recurringMonthlyLiabilities, 29700);
+    // Net friend receivables/payables reconcile cleanly (Arjun netted to +2150 give)
+    assert.equal(report.friends.netToGetBack, 2150);
+    assert.equal(report.friends.netToGiveBack, 0);
+    // All 5 stability pillars sum to 100 max pts and include rubric hints
+    assert.equal(report.stability.pillars.reduce((s, p) => s + p.max, 0), 100);
+    assert.ok(report.stability.pillars.every((p) => typeof p.hint === 'string' && p.hint.includes('pts')));
+    // Monthly trend tracks monthwise living variable expenses
+    assert.ok(report.monthlyTrends.length >= 6);
+    const latestPt = report.monthlyTrends[report.monthlyTrends.length - 1];
+    assert.equal(typeof latestPt.variableExpenses, 'number');
+    assert.equal(typeof latestPt.totalMonthlyOutflow, 'number');
   });
 });

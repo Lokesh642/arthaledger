@@ -118,7 +118,7 @@ export const QuickCommerceTab: React.FC<Props> = ({
 
   const platformSlices = [
     { label: 'Swiggy Food', value: monthSummary.swiggyFoodTotal, color: '#f97316' },
-    { label: 'Swiggy Instamart', value: monthSummary.swiggyInstamartTotal, color: '#fb923c' },
+    { label: 'Swiggy Instamart', value: monthSummary.swiggyInstamartTotal, color: '#14b8a6' },
     { label: 'Zomato', value: monthSummary.zomatoTotal, color: '#ef4444' },
     { label: 'Zepto', value: monthSummary.zeptoTotal, color: '#8b5cf6' },
   ];
@@ -151,7 +151,10 @@ export const QuickCommerceTab: React.FC<Props> = ({
             <ShoppingBag size={17} className="icon-amber" />
           </div>
           <div className="kpi-value tabular">{formatINR(monthSummary.swiggyInstamartTotal)}</div>
-          <div className="kpi-sub">{monthSummary.swiggyInstamartCount} quick-grocery orders</div>
+          <div className="kpi-sub">
+            {monthSummary.swiggyInstamartCount} quick-grocery{' '}
+            {monthSummary.swiggyInstamartCount === 1 ? 'order' : 'orders'}
+          </div>
         </div>
 
         <div className="kpi-card">
@@ -437,13 +440,13 @@ export const QuickCommerceTab: React.FC<Props> = ({
                   <th>Category</th>
                   <th>Amount</th>
                   <th>Fees/Tip</th>
-                  <th></th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {visibleOrders.map((order) => (
                   <tr key={order.id}>
-                    <td data-label="Date" className="tabular">
+                    <td data-label="Date" className="tabular" style={{ whiteSpace: 'nowrap' }}>
                       {order.date}
                     </td>
                     <td data-label="Platform">

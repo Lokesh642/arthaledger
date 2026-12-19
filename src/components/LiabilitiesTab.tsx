@@ -25,6 +25,7 @@ import {
   findDuplicateCreditCardBillIds,
   formatINR,
   formatMonthLabel,
+  formatOrdinalDay,
   isPolicyDueCurrentOrNextMonth,
   normalizePremiumPolicy,
 } from '../../shared/financeEngine';
@@ -357,11 +358,14 @@ export const LiabilitiesTab: React.FC<Props> = ({
             <div className="pill-good" style={{ marginBottom: 8 }}>
               <Sparkles size={13} /> Smart Credit Card &amp; Gadget EMI Deduplication Active
             </div>
-            <h2>True Monthly Liability: {formatINR(liabilities.netMonthlyLiabilities)}/mo</h2>
+            <h2>
+              Monthly Recurring Liabilities:{' '}
+              {formatINR(liabilities.recurringMonthlyLiabilities ?? liabilities.netMonthlyLiabilities)}
+              /mo
+            </h2>
             <p className="muted-sm">
-              When a Gadget or Purchase EMI is billed inside your Credit Card statement,
-              Semmai tracks its tenure separately while automatically subtracting the overlap so
-              nothing is double-counted.
+              Shows your fixed monthly recurring commitments (Loans, Gadget EMIs, Rent, Chits &amp;
+              Monthly Insurance) separately from variable unpaid card bills &amp; annual renewals.
             </p>
             {utilization?.overallUtilizationPct !== null && (
               <div style={{ marginTop: 10 }}>
@@ -375,28 +379,78 @@ export const LiabilitiesTab: React.FC<Props> = ({
                 </span>
               </div>
             )}
-            {(report.friends?.totalToGiveBack || 0) > 0 && (
+            {(report.friends?.netToGiveBack || 0) > 0 && (
               <div style={{ marginTop: 8 }}>
                 <span className="pill-warn">
                   <Users size={13} /> Friend Debts (No Due Date):{' '}
-                  {formatINR(report.friends.totalToGiveBack)}
+                  {formatINR(report.friends.netToGiveBack)}
                 </span>
               </div>
             )}
           </div>
           <div className="dedup-math-box tabular">
             <div className="math-row">
-              <span>Gross Declared Liabilities</span>
-              <span>{formatINR(liabilities.grossMonthlyLiabilities)}</span>
+              <span>Loans ({activeLoans.length})</span>
+              <span>{formatINR(liabilities.loansMonthly)}</span>
             </div>
-            <div className="math-row dedup-minus">
-              <span>− Deduplicated CC-Linked EMIs</span>
-              <span>− {formatINR(liabilities.deduplicatedOverlapTotal)}</span>
-            </div>
+            {liabilities.productEmisMonthly > 0 && (
+              <div className="math-row">
+                <span>Gadget EMIs ({activeEmis.length})</span>
+                <span>{formatINR(liabilities.productEmisMonthly)}</span>
+              </div>
+            )}
+            {liabilities.rentMonthly > 0 && (
+              <div className="math-row">
+                <span>Housing &amp; Rent ({activeRents.length})</span>
+                <span>{formatINR(liabilities.rentMonthly)}</span>
+              </div>
+            )}
+            {(liabilities.chitsMonthly || 0) > 0 && (
+              <div className="math-row">
+                <span>Active Chits ({activeChits.filter((c) => computeChitFundItemSummary(c).currentMonthlyDue > 0).length})</span>
+                <span>{formatINR(liabilities.chitsMonthly)}</span>
+              </div>
+            )}
+            {(liabilities.insuranceMonthlyOnly || 0) > 0 && (
+              <div className="math-row">
+                <span>Monthly Insurance Plans</span>
+                <span>{formatINR(liabilities.insuranceMonthlyOnly)}</span>
+              </div>
+            )}
             <div className="math-row math-total">
-              <span>Net Effective Monthly Outflow</span>
-              <span>{formatINR(liabilities.netMonthlyLiabilities)}</span>
+              <span>Monthly Recurring Total</span>
+              <span>
+                {formatINR(liabilities.recurringMonthlyLiabilities ?? liabilities.netMonthlyLiabilities)}
+              </span>
             </div>
+            {(liabilities.unpaidCcNet > 0 ||
+              liabilities.insurancePeriodicMonthlyEq > 0 ||
+              liabilities.deduplicatedOverlapTotal > 0) && (
+              <>
+                {liabilities.unpaidCcNet > 0 && (
+                  <div className="math-row" style={{ marginTop: 6, opacity: 0.9 }}>
+                    <span>+ Unpaid Card Bills (Variable)</span>
+                    <span>{formatINR(liabilities.unpaidCcNet)}</span>
+                  </div>
+                )}
+                {liabilities.insurancePeriodicMonthlyEq > 0 && (
+                  <div className="math-row" style={{ opacity: 0.9 }}>
+                    <span>+ Annual/Periodic Ins. (Mo. Eq.)</span>
+                    <span>{formatINR(liabilities.insurancePeriodicMonthlyEq)}</span>
+                  </div>
+                )}
+                {liabilities.deduplicatedOverlapTotal > 0 && (
+                  <div className="math-row dedup-minus">
+                    <span>− Deduplicated CC-Linked EMIs</span>
+                    <span>− {formatINR(liabilities.deduplicatedOverlapTotal)}</span>
+                  </div>
+                )}
+                <div className="math-row" style={{ fontWeight: 700, paddingTop: 4 }}>
+                  <span>Full Cycle Outflow (Cashflow)</span>
+                  <span>{formatINR(liabilities.netMonthlyLiabilities)}</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -488,7 +542,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
             </div>
             {savedCards.length === 0 ? (
               <p className="empty-state">
-                No cards saved yet — add your 3 cards with last 4 digits to enable smart bill
+                No cards saved yet — add your credit cards with last 4 digits to enable smart bill
                 selection.
               </p>
             ) : (
@@ -897,7 +951,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
                         </td>
                         <td data-label="Monthly EMI" className="tabular">
                           <strong>{formatINR(emi.monthlyEmi)}</strong>
-                          <div className="muted-xs">Due {emi.dueDay}th</div>
+                          <div className="muted-xs">Due {formatOrdinalDay(emi.dueDay)}</div>
                         </td>
                         <td data-label="Tenure Left">
                           <div className="tabular">
@@ -1035,7 +1089,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
                           <td data-label="Loan">
                             <strong>{loan.name}</strong>
                             <div className="muted-xs">
-                              Due {loan.dueDay}th every month
+                              Due {formatOrdinalDay(loan.dueDay)} every month
                               {loan.maturityDate ? ` · Matures ${loan.maturityDate}` : ''}
                             </div>
                           </td>
@@ -1137,7 +1191,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
                       <div>
                         <strong>{r.label}</strong>
                         <div className="muted-xs">
-                          Due {r.dueDay}th · Security Deposit {formatINR(r.securityDeposit)}
+                          Due {formatOrdinalDay(r.dueDay)} · Security Deposit {formatINR(r.securityDeposit)}
                         </div>
                       </div>
                       <div className="compact-right">
@@ -1373,7 +1427,7 @@ export const LiabilitiesTab: React.FC<Props> = ({
               <div>
                 <h3>Friend Debts (No Due Date)</h3>
                 <p className="muted-sm">
-                  You owe friends: <strong>{formatINR(report.friends?.totalToGiveBack || 0)}</strong>{' '}
+                  You owe friends: <strong>{formatINR(report.friends?.netToGiveBack || 0)}</strong>{' '}
                   · No fixed monthly due date · Full ledger stays manageable in Friends tab
                 </p>
               </div>

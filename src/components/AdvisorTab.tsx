@@ -223,9 +223,10 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             <strong className="tabular">{formatINR(cashflow.monthlyIncome)}</strong>
           </div>
           <div className="rs-item">
-            <span>True Liabilities ({cashflow.salaryDaysForDebt.toFixed(1)}d salary)</span>
+            <span>Recurring Liabilities ({cashflow.salaryDaysForDebt.toFixed(1)}d salary)</span>
             <strong className="tabular">
-              {formatINR(liabilities.netMonthlyLiabilities)} ({cashflow.dtiRatio.toFixed(1)}%)
+              {formatINR(liabilities.recurringMonthlyLiabilities ?? liabilities.netMonthlyLiabilities)}{' '}
+              ({(liabilities.recurringDtiRatio ?? cashflow.dtiRatio).toFixed(1)}%)
             </strong>
           </div>
           <div className="rs-item">
@@ -467,7 +468,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
               </div>
             </div>
             <button className="btn-outline-sm no-print" onClick={() => onNavigate('investments')}>
-              Goals <ArrowRight size={13} />
+              Manage Goals <ArrowRight size={13} />
             </button>
           </div>
 
@@ -612,8 +613,8 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
             <div>
               <h2>5-Pillar Financial Health Breakdown</h2>
               <p className="muted-sm">
-                Pinpoints which exact ratio is helping or holding back your {stability.score}/100
-                rank
+                Each bar shows points earned toward your {stability.score}/100 Stability Score (25 +
+                25 + 20 + 15 + 15 = 100 pts)
               </p>
             </div>
           </div>
@@ -628,7 +629,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                       {p.label} <span className="muted-xs">({p.metric})</span>
                     </span>
                     <strong className="tabular">
-                      {p.score} / {p.max}
+                      {p.score} / {p.max} pts
                     </strong>
                   </div>
                   <div className="progress-track sm">
@@ -637,6 +638,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                       style={{ width: `${pct}%`, backgroundColor: color }}
                     />
                   </div>
+                  {p.hint && <div className="muted-xs">{p.hint}</div>}
                 </div>
               );
             })}

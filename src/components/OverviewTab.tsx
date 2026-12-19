@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
-  CheckCircle2,
   CreditCard,
   ShieldCheck,
   Sparkles,
@@ -14,7 +13,13 @@ import {
 import { formatINR, formatMonthLabel } from '../../shared/financeEngine';
 import type { ActiveTab, AnimeThemeId, FinancialReport, Ledger } from '../types/finance';
 import { ANIME_THEMES, getAnimeRank } from './AnimeSystem';
-import { CashflowAllocationBar, DonutBreakdown, MonthlyTrendChart, StabilityGauge } from './Charts';
+import {
+  CashflowAllocationBar,
+  DonutBreakdown,
+  MonthlyExpenseLineChart,
+  MonthlyTrendChart,
+  StabilityGauge,
+} from './Charts';
 
 interface Props {
   ledger: Ledger;
@@ -71,11 +76,16 @@ export const OverviewTab: React.FC<Props> = ({
 
   const topSuggestions = suggestions.slice(0, 3);
   const salaryTotal = cashflow.monthlyIncome;
-  const fixedPct = salaryTotal > 0 ? (liabilities.netMonthlyLiabilities / salaryTotal) * 100 : 0;
+  const recurringMonthly = liabilities.recurringMonthlyLiabilities ?? liabilities.netMonthlyLiabilities;
+  const recurringDti =
+    liabilities.recurringDtiRatio ?? (salaryTotal > 0 ? (recurringMonthly / salaryTotal) * 100 : 0);
+  const fixedPct = salaryTotal > 0 ? (recurringMonthly / salaryTotal) * 100 : 0;
   const wantsPct = salaryTotal > 0 ? (cashflow.totalLivingAndFoodSpend / salaryTotal) * 100 : 0;
   const wealthPct =
     salaryTotal > 0
-      ? ((savingsAndInvestments.totalMonthlySip + Math.max(0, cashflow.unallocatedMonthlySurplus)) /
+      ? ((savingsAndInvestments.totalMonthlySip +
+          savingsAndInvestments.monthlySavingsContribution +
+          Math.max(0, cashflow.unallocatedMonthlySurplus)) /
           salaryTotal) *
         100
       : 0;
@@ -208,7 +218,7 @@ export const OverviewTab: React.FC<Props> = ({
             {savingsAndInvestments.totalSecurityDeposits > 0
               ? ` · Deposit ${formatINR(savingsAndInvestments.totalSecurityDeposits)}`
               : ''}
-            {friends.totalToGetBack > 0 ? ` · Friends +${formatINR(friends.totalToGetBack)}` : ''}
+            {friends.netToGetBack > 0 ? ` · Friends +${formatINR(friends.netToGetBack)}` : ''}
           </div>
         </div>
 
@@ -217,14 +227,17 @@ export const OverviewTab: React.FC<Props> = ({
             <span>True Monthly Liabilities</span>
             <CreditCard size={17} className="icon-rose" />
           </div>
-          <div className="kpi-value tabular">{formatINR(liabilities.netMonthlyLiabilities)}</div>
+          <div className="kpi-value tabular">{formatINR(recurringMonthly)}</div>
           <div className="kpi-sub">
-            {liabilities.deduplicatedOverlapTotal > 0 ? (
-              <span className="pill-good">
-                <CheckCircle2 size={12} /> Deduplicated {formatINR(liabilities.deduplicatedOverlapTotal)} CC EMI overlap
-              </span>
-            ) : (
-              <span>{cashflow.dtiRatio.toFixed(1)}% of monthly income</span>
+            <span>{recurringDti.toFixed(1)}% of income · Monthly recurring only</span>
+            {(liabilities.unpaidCcNet > 0 || liabilities.insurancePeriodicMonthlyEq > 0) && (
+              <div className="muted-xs tabular" style={{ marginTop: 3 }}>
+                {liabilities.unpaidCcNet > 0 ? `+ ${formatINR(liabilities.unpaidCcNet)} unpaid CC` : ''}
+                {liabilities.unpaidCcNet > 0 && liabilities.insurancePeriodicMonthlyEq > 0 ? ' · ' : ''}
+                {liabilities.insurancePeriodicMonthlyEq > 0
+                  ? `+ ${formatINR(liabilities.insurancePeriodicMonthlyEq)}/mo annual ins.`
+                  : ''}
+              </div>
             )}
           </div>
         </div>
@@ -256,6 +269,20 @@ export const OverviewTab: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Monthwise Expense Trend Line Chart (X: Month, Y: Amount) above Salary Analysis */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Monthly Expense Trend (Month vs Amount)</h2>
+            <p className="muted-sm">
+              Track how your monthly expenses change over recent months — switch between Living &amp;
+              Delivery, Chits + CC, or Total Outflow
+            </p>
+          </div>
+        </div>
+        <MonthlyExpenseLineChart points={monthlyTrends} />
+      </section>
+
       {/* Salary vs Liabilities & Expenses Analysis Card */}
       <section className="card">
         <div className="card-header">
@@ -270,7 +297,7 @@ export const OverviewTab: React.FC<Props> = ({
               <button className="link-btn" onClick={onQuickEditIncome}>
                 (Edit Salary)
               </button>{' '}
-              · <strong>{cashflow.salaryDaysForDebt.toFixed(1)} days</strong> of salary pay fixed
+              · <strong>{cashflow.salaryDaysForDebt.toFixed(1)} days</strong> of salary pay recurring
               liabilities
             </p>
           </div>
@@ -283,7 +310,7 @@ export const OverviewTab: React.FC<Props> = ({
         <div className="salary-benchmark-grid">
           <div className="salary-bench-item">
             <div className="pillar-labels">
-              <span>Liabilities &amp; EMIs (Target ≤ 50%)</span>
+              <span>Monthly Recurring Liabilities (Target ≤ 50%)</span>
               <strong className="tabular">{fixedPct.toFixed(1)}%</strong>
             </div>
             <div className="progress-track">
@@ -357,7 +384,7 @@ export const OverviewTab: React.FC<Props> = ({
                     <div className="pillar-labels">
                       <span>{p.label}</span>
                       <span className="tabular muted-sm">
-                        {p.metric} · <strong>{p.score}/{p.max}</strong>
+                        {p.metric} · <strong>{p.score}/{p.max} pts</strong>
                       </span>
                     </div>
                     <div className="progress-track">
@@ -369,6 +396,7 @@ export const OverviewTab: React.FC<Props> = ({
                         }}
                       />
                     </div>
+                    {p.hint && <div className="muted-xs">{p.hint}</div>}
                   </div>
                 );
               })}
@@ -482,7 +510,9 @@ export const OverviewTab: React.FC<Props> = ({
               </p>
             </div>
             <span className="pill-neutral tabular">
-              Surplus: {formatINR(cashflow.unallocatedMonthlySurplus)}/mo
+              {cashflow.unallocatedMonthlySurplus >= 0
+                ? `Surplus: ${formatINR(cashflow.unallocatedMonthlySurplus)}/mo`
+                : `Deficit: −${formatINR(Math.abs(cashflow.unallocatedMonthlySurplus))}/mo`}
             </span>
           </div>
 

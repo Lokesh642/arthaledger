@@ -583,7 +583,7 @@ export const InvestmentsTab: React.FC<Props> = ({
                       <td data-label="Interest" className="tabular">
                         <strong>{acc.interestRate}% p.a.</strong>
                         <div className="muted-xs">
-                          ~₹{bd?.periodicInterest ?? 0} / {freq}
+                          ~₹{bd?.periodicInterest ?? 0} / {freq === 'monthly' ? 'month' : freq === 'annual' ? 'year' : freq === 'quarterly' ? 'quarter' : freq}
                         </div>
                       </td>
                       <td data-label="Actions">
