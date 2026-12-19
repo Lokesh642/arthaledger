@@ -1554,5 +1554,31 @@ describe('v7 Recurring Liabilities Splitup, Expense Trends & Pillar Rubrics', ()
     // Total PF Account balance (239256) included in Investment Asset Allocation chart
     assert.equal(rep.savingsAndInvestments.pfTotalBalance, 239256);
     assert.equal(rep.savingsAndInvestments.assetAllocation['EPF / PF Account'], 239256);
+
+    // Emergency burn = Recurring Liabilities (not inflated CC/annual insurance) + Essential Living, Runway = Deployable / Burn
+    const repWithDebt = computeFinancialReport(
+      {
+        meta: { isSampleData: false },
+        profile: { userName: 'Loki', monthlyIncome: 76453, targetEmergencyMonths: 6 },
+        loans: [{ id: 'l1', name: 'Personal Loan', loanType: 'Personal', monthlyEmi: 21494, interestRate: 11, remainingMonths: 24 }],
+        productEmis: [],
+        creditCardBills: [{ id: 'cc1', cardName: 'HDFC', statementAmount: 20000, billingMonth: '2026-12', dueDate: '2026-12-25', isPaid: false, apr: 40 }],
+        rents: [{ id: 'r1', label: 'PG', monthlyAmount: 8000, dueDay: 3, securityDeposit: 0 }],
+        premiums: [{ id: 'p1', policyName: 'Health', category: 'Health', billedAmount: 12000, frequency: 'annual', startDate: '2026-06-01', expiryDate: '2027-06-01', nextDueDate: '2027-06-01' }],
+        chitFunds: [],
+        savingsAccounts: [{ id: 's1', accountName: 'Cash+PF', bucketType: 'Emergency Fund', balance: 181105, monthlyContribution: 0, interestRate: 3 }],
+        investments: [{ id: 'i1', name: 'MF', category: 'Mutual Funds / SIP', investedAmount: 30000, currentValue: 36944, monthlySip: 0 }],
+        quickCommerceOrders: [],
+        otherExpenses: [],
+        friendTransactions: [],
+        goals: [],
+      },
+      { month: '2026-12' }
+    );
+    assert.equal(repWithDebt.liabilities.recurringMonthlyLiabilities, 29494);
+    assert.equal(repWithDebt.cashflow.essentialMonthlyBurn, 29494);
+    assert.equal(repWithDebt.savingsAndInvestments.deployableAssetWorth, 218049);
+    assert.ok(repWithDebt.cashflow.emergencyRunwayMonths > 7.3); // 218049 / 29494 ≈ 7.39 mo
+    assert.equal(repWithDebt.stability.pillars.find((p) => p.key === 'dti')?.score, 15); // ~38.6% recurring DTI -> 15/25 pts
   });
 });

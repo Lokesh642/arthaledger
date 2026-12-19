@@ -2165,7 +2165,8 @@ export function computeFinancialReport(ledger, options = {}) {
   const quickCommerceIncomePct =
     monthlyIncome > 0 ? (quickCommerce.totalSpend / monthlyIncome) * 100 : 0;
 
-  // True essential burn includes Liabilities + Essential Living (Bike/Fuel, Utilities, Groceries)
+  // True essential burn uses Monthly Recurring Liabilities + Essential Living (Bike/Fuel, Utilities, Groceries)
+  // Runway uses Deployable Asset Worth (Cash + Withdrawable PF + Unreserved Investments + Un-taken Chits)
   const essentialLivingBaseline = Math.max(
     0,
     Math.round(
@@ -2174,11 +2175,19 @@ export function computeFinancialReport(ledger, options = {}) {
         quickCommerce.groceriesTotal
     )
   );
-  const essentialMonthlyBurn = netMonthlyLiabilities + essentialLivingBaseline;
+  const essentialMonthlyBurn = recurringMonthlyLiabilities + essentialLivingBaseline;
   const debtOnlyRunwayMonths =
-    netMonthlyLiabilities > 0 ? totalLiquidSavings / netMonthlyLiabilities : totalLiquidSavings > 0 ? 12 : 0;
+    recurringMonthlyLiabilities > 0
+      ? deployableAssetWorth / recurringMonthlyLiabilities
+      : deployableAssetWorth > 0
+      ? 12
+      : 0;
   const emergencyRunwayMonths =
-    essentialMonthlyBurn > 0 ? totalLiquidSavings / essentialMonthlyBurn : totalLiquidSavings > 0 ? 12 : 0;
+    essentialMonthlyBurn > 0
+      ? deployableAssetWorth / essentialMonthlyBurn
+      : deployableAssetWorth > 0
+      ? 12
+      : 0;
 
   // Net worth snapshot includes locked PF/hold + Security Deposits + Endowment accrued + Portfolio + Net Friend balances
   const totalAssets =
@@ -2197,13 +2206,13 @@ export function computeFinancialReport(ledger, options = {}) {
   const netWorth = totalAssets - totalDebtBalance;
 
   // 5. Financial Stability Score (0-100 across 5 weighted pillars)
-  // Pillar A: Debt & Liability Load (max 25 pts) — ideal DTI <= 30%
+  // Pillar A: Debt & Liability Load (max 25 pts) — scored against Monthly Recurring DTI
   let dtiScore = 0;
   if (monthlyIncome > 0) {
-    if (dtiRatio <= 25) dtiScore = 25;
-    else if (dtiRatio <= 35) dtiScore = 21;
-    else if (dtiRatio <= 45) dtiScore = 15;
-    else if (dtiRatio <= 55) dtiScore = 9;
+    if (recurringDtiRatio <= 25) dtiScore = 25;
+    else if (recurringDtiRatio <= 35) dtiScore = 21;
+    else if (recurringDtiRatio <= 45) dtiScore = 15;
+    else if (recurringDtiRatio <= 55) dtiScore = 9;
     else dtiScore = 4;
   }
 
@@ -2309,7 +2318,7 @@ export function computeFinancialReport(ledger, options = {}) {
   const upcoming30dDuesTotal = Math.round(
     upcomingDues30d.reduce((s, u) => s + Math.max(0, Number(u.amount) || 0), 0)
   );
-  const liquidAfterUpcomingDues = Math.round(totalLiquidSavings - upcoming30dDuesTotal);
+  const liquidAfterUpcomingDues = Math.round(deployableAssetWorth - upcoming30dDuesTotal);
 
   // Goal vs Liquidity Collision Detection
   const goalCollisions = [];
@@ -2373,16 +2382,16 @@ export function computeFinancialReport(ledger, options = {}) {
   // Next Rank Boosts Action Queue (highest pointsGain first)
   const nextActions = [];
   if (monthlyIncome > 0 && dtiScore < 25) {
-    const nextCap = dtiRatio > 55 ? 55 : dtiRatio > 45 ? 45 : dtiRatio > 35 ? 35 : 25;
+    const nextCap = recurringDtiRatio > 55 ? 55 : recurringDtiRatio > 45 ? 45 : recurringDtiRatio > 35 ? 35 : 25;
     const nextPts = nextCap === 55 ? 9 : nextCap === 45 ? 15 : nextCap === 35 ? 21 : 25;
-    const neededDrop = Math.max(0, Math.round(netMonthlyLiabilities - (monthlyIncome * nextCap) / 100));
+    const neededDrop = Math.max(0, Math.round(recurringMonthlyLiabilities - (monthlyIncome * nextCap) / 100));
     nextActions.push({
       id: 'boost-dti',
       pillarKey: 'dti',
       pointsGain: nextPts - dtiScore,
       impactRupees: neededDrop,
-      title: `Drop DTI below ${nextCap}% (cut ${formatINR(neededDrop)}/mo debt load)`,
-      detail: `Closing or prepaying a short EMI drops DTI from ${dtiRatio.toFixed(1)}% to <=${nextCap}%.`,
+      title: `Drop DTI below ${nextCap}% (cut ${formatINR(neededDrop)}/mo recurring debt)`,
+      detail: `Closing or prepaying a short EMI drops recurring DTI from ${recurringDtiRatio.toFixed(1)}% to <=${nextCap}%.`,
       actionLabel: 'Paydown Debt',
       targetTab: 'liabilities',
     });
@@ -2689,7 +2698,7 @@ export function computeFinancialReport(ledger, options = {}) {
           label: 'Liability Load (DTI)',
           score: dtiScore,
           max: 25,
-          metric: `${dtiRatio.toFixed(1)}% of salary`,
+          metric: `${recurringDtiRatio.toFixed(1)}% of salary`,
           hint: '25 pts at ≤25% DTI · ≤35%: 21 · ≤45%: 15 · ≤55%: 9 · >55%: 4 pts',
         },
         {

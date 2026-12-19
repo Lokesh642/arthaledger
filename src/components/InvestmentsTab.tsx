@@ -463,10 +463,14 @@ export const InvestmentsTab: React.FC<Props> = ({
             </div>
             <div className="runway-box">
               <div className="pillar-labels">
-                <span>Emergency Fund Coverage</span>
+                <span>Emergency Fund Coverage (Deployable Pool)</span>
                 <strong className="tabular">
                   {cashflow.emergencyRunwayMonths.toFixed(1)} / {targetRunway} months (
-                  {formatINR(savingsAndInvestments.totalLiquidSavings)})
+                  {formatINR(
+                    savingsAndInvestments.deployableAssetWorth ??
+                      savingsAndInvestments.totalLiquidSavings
+                  )}
+                  )
                 </strong>
               </div>
               <div className="progress-track">

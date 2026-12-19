@@ -61,11 +61,17 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
   const selectedPlan = plannerComparison[strategy];
   const stageOneMilestone = liabilities.debtPayoffComparison?.regular?.milestones?.[0] || null;
 
-  // 3-Tier Liquidity Bar calculations
+  const deployablePool =
+    savingsAndInvestments.deployableAssetWorth ?? savingsAndInvestments.totalLiquidSavings;
+  const deployableInvOnly = Math.max(0, deployablePool - savingsAndInvestments.totalLiquidSavings);
+  const nonDeployablePortfolio = Math.max(
+    0,
+    savingsAndInvestments.totalPortfolioValue - deployableInvOnly
+  );
+
+  // 3-Tier Liquidity Bar calculations (no double-counting between Deployable Pool & Remaining Long-Term Assets)
   const totalLiquidityAndWealth =
-    savingsAndInvestments.totalLiquidSavings +
-    savingsAndInvestments.totalLockedSavings +
-    savingsAndInvestments.totalPortfolioValue;
+    deployablePool + savingsAndInvestments.totalLockedSavings + nonDeployablePortfolio;
 
   const interestPer100 =
     cashflow.monthlyIncome > 0
@@ -88,7 +94,9 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
     const newLivingPct = (newLivingSpend / income) * 100;
 
     const simPayoff = computeDebtPayoffComparison(liabilities.activeDebtItems || [], extraDebtPay);
-    const newLiabilities = Math.max(0, liabilities.netMonthlyLiabilities - extraDebtPay * 0.4);
+    const recurringBase =
+      liabilities.recurringMonthlyLiabilities ?? liabilities.netMonthlyLiabilities;
+    const newLiabilities = Math.max(0, recurringBase - extraDebtPay * 0.4);
     const newDti = (newLiabilities / income) * 100;
 
     const newMonthlySip =
@@ -99,8 +107,8 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
     const newInvestRate = (newMonthlySip / income) * 100;
 
     // 6-month liquid buffer growth if surplus/boost builds emergency runway
-    const projectedLiquid = savingsAndInvestments.totalLiquidSavings + (qcSaved + boostSip) * 6;
-    const burnBase = Math.max(1, cashflow.essentialMonthlyBurn || liabilities.netMonthlyLiabilities);
+    const projectedLiquid = deployablePool + (qcSaved + boostSip) * 6;
+    const burnBase = Math.max(1, cashflow.essentialMonthlyBurn || recurringBase);
     const projectedRunwayMo = projectedLiquid / burnBase;
 
     const dtiPts = scoreFromBands(
@@ -188,10 +196,13 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
     cashflow.unallocatedMonthlySurplus,
     quickCommerce.discretionaryDeliverySpend,
     liabilities.netMonthlyLiabilities,
+    liabilities.recurringMonthlyLiabilities,
     liabilities.activeDebtItems,
     savingsAndInvestments.totalMonthlySip,
     savingsAndInvestments.monthlySavingsContribution,
     savingsAndInvestments.totalLiquidSavings,
+    savingsAndInvestments.deployableAssetWorth,
+    deployablePool,
     stability.pillars,
     stability.score,
     goalFundingGap,
@@ -319,12 +330,10 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Liquid vs Locked Cash</span>
+            <span>Deployable vs Locked Cash</span>
             <Compass size={17} className="icon-sky" />
           </div>
-          <div className="kpi-value tabular">
-            {formatINR(savingsAndInvestments.totalLiquidSavings)}
-          </div>
+          <div className="kpi-value tabular">{formatINR(deployablePool)}</div>
           <div className="kpi-sub">
             {cashflow.emergencyRunwayMonths.toFixed(1)} mo true runway
             {savingsAndInvestments.totalLockedSavings > 0
@@ -378,8 +387,8 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
               <div className="liquidity-bar-track">
                 {[
                   {
-                    label: 'Tier 1: Instant Cash',
-                    val: savingsAndInvestments.totalLiquidSavings,
+                    label: 'Tier 1: Deployable Pool',
+                    val: deployablePool,
                     color: '#10b981',
                   },
                   {
@@ -388,8 +397,8 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                     color: '#f59e0b',
                   },
                   {
-                    label: 'Tier 3: Portfolio & Endowment',
-                    val: savingsAndInvestments.totalPortfolioValue,
+                    label: 'Tier 3: Goal Gold & Endowment',
+                    val: nonDeployablePortfolio,
                     color: '#6366f1',
                   },
                 ].map((tier) => {
@@ -410,10 +419,10 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                 <div className="liquidity-tier-row">
                   <span>
                     <i className="legend-dot" style={{ backgroundColor: '#10b981' }} />
-                    <strong>Instant Emergency Cash</strong>
-                    <small>Bank + 90% High-Yield instant</small>
+                    <strong>Deployable Contingency Pool</strong>
+                    <small>Cash + Withdrawable PF + Unreserved Investments</small>
                   </span>
-                  <strong>{formatINR(savingsAndInvestments.totalLiquidSavings)}</strong>
+                  <strong>{formatINR(deployablePool)}</strong>
                 </div>
                 <div className="liquidity-tier-row">
                   <span>
@@ -432,13 +441,13 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                 <div className="liquidity-tier-row">
                   <span>
                     <i className="legend-dot" style={{ backgroundColor: '#6366f1' }} />
-                    <strong>Long-Term Wealth &amp; Endowment</strong>
+                    <strong>Goal-Reserved &amp; Future Endowment</strong>
                     <small>
-                      Portfolio + Metals + Endowment (
+                      Reserved Gold + Endowment (
                       {formatINR(savingsAndInvestments.endowmentAccruedValue)})
                     </small>
                   </span>
-                  <strong>{formatINR(savingsAndInvestments.totalPortfolioValue)}</strong>
+                  <strong>{formatINR(nonDeployablePortfolio)}</strong>
                 </div>
               </div>
             </>
@@ -623,7 +632,7 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
               const pct = (p.score / p.max) * 100;
               const color = pct >= 75 ? '#10b981' : pct >= 45 ? '#f59e0b' : '#e11d48';
               return (
-                <div key={p.key} className="pillar-row">
+                <div key={p.key} className="pillar-row" title={p.hint}>
                   <div className="pillar-labels">
                     <span>
                       {p.label} <span className="muted-xs">({p.metric})</span>
@@ -638,7 +647,6 @@ export const AdvisorTab: React.FC<Props> = ({ report, onNavigate }) => {
                       style={{ width: `${pct}%`, backgroundColor: color }}
                     />
                   </div>
-                  {p.hint && <div className="muted-xs">{p.hint}</div>}
                 </div>
               );
             })}

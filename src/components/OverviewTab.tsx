@@ -249,9 +249,9 @@ export const OverviewTab: React.FC<Props> = ({
           </div>
           <div className="kpi-value tabular">{formatINR(totalHomeWealth)}</div>
           <div className="kpi-sub tabular">
-            Liquid {formatINR(savingsAndInvestments.totalLiquidSavings)}
+            Deployable {formatINR(savingsAndInvestments.deployableAssetWorth ?? savingsAndInvestments.totalLiquidSavings)}
             {savingsAndInvestments.totalLockedSavings > 0
-              ? ` · Locked/PF ${formatINR(savingsAndInvestments.totalLockedSavings)}`
+              ? ` · Locked PF ${formatINR(savingsAndInvestments.totalLockedSavings)}`
               : ''}{' '}
             · {cashflow.emergencyRunwayMonths.toFixed(1)} mo runway
           </div>
@@ -380,7 +380,7 @@ export const OverviewTab: React.FC<Props> = ({
               {stability.pillars.map((p) => {
                 const pct = (p.score / p.max) * 100;
                 return (
-                  <div key={p.key} className="pillar-row">
+                  <div key={p.key} className="pillar-row" title={p.hint}>
                     <div className="pillar-labels">
                       <span>{p.label}</span>
                       <span className="tabular muted-sm">
@@ -396,7 +396,6 @@ export const OverviewTab: React.FC<Props> = ({
                         }}
                       />
                     </div>
-                    {p.hint && <div className="muted-xs">{p.hint}</div>}
                   </div>
                 );
               })}
